@@ -1,17 +1,18 @@
 # Package the exact EDB ROM and keyboard assets from the established release archive.
 # Do not silently substitute stock ROMs or synthesize a keymap.
+param([ValidateSet('Win32', 'x64')][string]$Platform = 'Win32')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$destination = Join-Path $root '__bin/Win32/Release'
-$archiveUrl = 'https://github.com/neuroviewalex/VCC-EDB/releases/download/v2.1.9.33/VCC-EDB-2.1.9.33-Release.zip'
-$expectedSha256 = '9c313af74edb803d0caf4708e3088ca8e15189a9e64b2775908578ebc9a09afc'
+$destination = Join-Path $root "__bin/$Platform/Release"
+$archiveUrl = 'https://github.com/neuroviewalex/VCC-EDB/releases/download/v2.1.9.34/VCC-EDB-2.1.9.34-Release-x32.zip'
+$expectedSha256 = 'd0d30d04548b29af6531f0549ba5d2bd59e7b267d5f4e52639b67ce6b56de806'
 $required = @('coco3_201_edb.rom', 'disk_211_edb.rom', 'custom.keymap')
 $sevenZip = Join-Path $env:ProgramFiles '7-Zip/7z.exe'
 if (-not (Test-Path -LiteralPath $sevenZip)) { throw '7-Zip not found on Windows runner' }
 if (-not (Test-Path -LiteralPath $destination)) { throw "Build output missing: $destination" }
-$temp = Join-Path $env:RUNNER_TEMP 'vcc-edb-companions'
+$temp = Join-Path $env:RUNNER_TEMP ("vcc-edb-companions-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $temp | Out-Null
-$archive = Join-Path $temp 'VCC-EDB-2.1.9.33-Release.zip'
+$archive = Join-Path $temp 'VCC-EDB-2.1.9.34-Release-x32.zip'
 $extracted = Join-Path $temp 'extracted'
 New-Item -ItemType Directory -Force -Path $extracted | Out-Null
 Invoke-WebRequest -Uri $archiveUrl -OutFile $archive -MaximumRedirection 10
