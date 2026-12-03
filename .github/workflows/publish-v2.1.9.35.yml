@@ -1,0 +1,90 @@
+name: Publish VCC-EDB v2.1.9.35
+on:
+  push:
+    branches: [publish-v2.1.9.35]
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: publish-v2.1.9.35
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/publish-v2.1.9.35'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: neuroviewalex/VCC-EDB
+      SOURCE_SHA: f60f76d71211b293957ac73943d2ed4acf7c6af2
+      SOURCE_RUN: '47230311338'
+      RELEASE_TAG: v2.1.9.35
+    steps:
+      - name: Verify and await exact merged main build
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/runs/$SOURCE_RUN" > run.json
+          jq -e --arg sha "$SOURCE_SHA" '.head_sha == $sha and .head_branch == "main" and .event == "push"' run.json
+          gh run watch "$SOURCE_RUN" --exit-status
+          gh api "repos/$GH_REPO/actions/runs/$SOURCE_RUN" | jq -e --arg sha "$SOURCE_SHA" '.head_sha == $sha and .status == "completed" and .conclusion == "success"'
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Release already exists; refusing overwrite" >&2
+            exit 1
+          fi
+          gh run download "$SOURCE_RUN" --name VCC-EDB-2.1.9.35-Release-x32 --dir release
+          gh run download "$SOURCE_RUN" --name VCC-EDB-2.1.9.35-Release-x64 --dir release
+      - name: Validate ZIPs, architecture and common EDB assets
+        shell: python
+        run: |
+          import pathlib, zipfile, hashlib, struct
+          root = pathlib.Path('release')
+          common = {}
+          required = {'vcc.exe','mpi.dll','fd502.dll','harddisk.dll','orch90.dll','ramdisk.dll','superide.dll','becker.dll','gmc.dll','acia.dll','sdc.dll','coco3_201_edb.rom','disk_211_edb.rom','custom.keymap'}
+          companions = {'coco3_201_edb.rom','disk_211_edb.rom','custom.keymap'}
+          for arch, machine in [('x32',0x14c),('x64',0x8664)]:
+              p = root / f'VCC-EDB-2.1.9.35-Release-{arch}.zip'
+              assert p.is_file() and p.stat().st_size > 0, p
+              with zipfile.ZipFile(p) as z:
+                  assert z.testzip() is None, p
+                  names = {n.lower(): n for n in z.namelist() if not n.endswith('/')}
+                  assert required <= names.keys(), required - names.keys()
+                  for n, actual in names.items():
+                      if n.endswith(('.exe','.dll')):
+                          b = z.read(actual)
+                          assert b[:2] == b'MZ', n
+                          off = struct.unpack_from('<I', b, 0x3c)[0]
+                          assert b[off:off+4] == b'PE\x00\x00' and struct.unpack_from('<H',b,off+4)[0] == machine, n
+                  for n in companions:
+                      b = z.read(names[n])
+                      assert b, n
+                      digest = hashlib.sha256(b).hexdigest()
+                      if n in common: assert common[n] == digest, n
+                      common[n] = digest
+              print(p.name, hashlib.sha256(p.read_bytes()).hexdigest())
+          with (root/'SHA256SUMS.txt').open('w') as f:
+              for p in sorted(root.glob('*.zip')):
+                  f.write(f'{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n')
+      - name: Publish release for verified main commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'EOF'
+          ## VCC-EDB 2.1.9.35
+          
+          - Unified source tree for native Windows x86 (32-bit) and x64 (64-bit).
+          - Permanent x64 Release configurations for all 12 Visual Studio projects.
+          - Synchronized window title, About dialog, executable metadata and INI version to 2.1.9.35.
+          - Restored SHA-256-verified EDB companion packaging for both architectures.
+          - Original Win32 configuration retained; no emulator logic changes in this integration.
+          
+          Choose the x32 or x64 ZIP and keep its executable and DLLs together. Both packages contain the EDB ROMs and custom keyboard mapping. SHA256SUMS.txt contains package checksums.
+          
+          Both architecture builds, PE checks, EXE version checks and package integrity checks passed. Full interactive Windows runtime regression testing has not been independently confirmed as part of this publication.
+          
+          Source: f60f76d71211b293957ac73943d2ed4acf7c6af2
+          CI: https://github.com/neuroviewalex/VCC-EDB/actions/runs/47230311338
+          EOF
+          gh release create "$RELEASE_TAG" release/VCC-EDB-2.1.9.35-Release-x32.zip release/VCC-EDB-2.1.9.35-Release-x64.zip release/SHA256SUMS.txt --target "$SOURCE_SHA" --title "VCC-EDB 2.1.9.35" --notes-file notes.md
+          gh release view "$RELEASE_TAG" --json url,tagName,isDraft,isPrerelease,assets
