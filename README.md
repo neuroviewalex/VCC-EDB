@@ -186,6 +186,8 @@ VCC version numbering is somewhat erratic. Currently, the version number consist
 VCC binaries provided before v2.1.9.3 are not digitally signed and newer versions are privately signed by a VCC team developer.  It is likely you will be presented with Windows security warnings when you first run them.  Occasionally Virus detection software might flag VCC binaries due to false positives, even if you build from sources.  Every effort is taken to keep VCC safe to use but there is no warranty that it is.
 
 ## Building VCC
+
+VCC-EDB 2.1.9.35 integration candidate provides `Release|x86` (Win32) and `Release|x64` (AMD64) configurations in the same solution. From a Visual Studio 2022 Developer Command Prompt, run `msbuild Vcc.sln /m /p:Configuration=Release /p:Platform=x86` or substitute `x64`. The respective outputs are `__bin/Win32/Release` and `__bin/x64/Release`. Do not mix DLL architectures. Existing Win32 Debug and Legacy configurations remain unchanged. Native x64 runtime qualification is required before promotion. The dual-target CI packages the EDB ROMs and custom keymap from the SHA-256-pinned v2.1.9.34 release archive.
 VCC is written in C++ and Microsoft Visual Studio 2022 Community is used to build VCC.  VS2022 is available for free download from Microsoft. The standard VCC build will run on Windows 10 and above. Optionally Visual Studio 2022 can be used to build a "legacy" VCC version using xp build tools that will run on Windows XP.  It is planned that VCC version 2.1.9.3 will be the last version to support XP.
 
 To build VCC from the command line, launch the "Developer Command Prompt for VS 2022". From there, change to the directory containing the VCC sources and type "Build" or "BuildClean".

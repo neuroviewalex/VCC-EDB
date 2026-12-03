@@ -1,65 +1,87 @@
-# This workflow uses actions that are not certified by GitHub.
-# They are provided by a third-party and are governed by
-# separate terms of service, privacy policy, and support
-# documentation.
-
 name: Build
-
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
-      - '*'
-    tags:
-      - 'v[0-9]*'
+    branches: ['main', '*']
+    tags: ['v[0-9]*']
   pull_request:
-    branches:
-      - main
-      - '*'
-
-env:
-  # Path to the solution file relative to the root of the project.
-  SOLUTION_FILE_PATH: .
-
-  # Configuration type to build.
-  # You can convert this to a build matrix if you need coverage of multiple configuration types.
-  # https://docs.github.com/actions/learn-github-actions/managing-complex-workflows#using-a-build-matrix
-  BUILD_CONFIGURATION: Release
-
+    branches: ['main', '*']
 permissions:
   contents: read
-
 jobs:
   build:
-    runs-on: windows-latest
-
+    name: Release ${{ matrix.platform }}
+    runs-on: windows-2022
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: x86
+            output: Win32
+            suffix: x32
+            machine: '0x14c'
+          - platform: x64
+            output: x64
+            suffix: x64
+            machine: '0x8664'
     steps:
-    - name: Setup Developer Command Prompt
-      uses: ilammy/msvc-dev-cmd@release/v1
-
-    - uses: actions/checkout@v4
-
-    - name: Build
-      working-directory: ${{env.GITHUB_WORKSPACE}}
-      run: cmd.exe /c BuildAll.bat
-
-    - name: Upload standalone Vcc.exe
-      uses: actions/upload-artifact@v4
-      with:
-        name: VCC-EDB-standalone-exe-${{ github.ref_type == 'tag' && github.ref_name || 'development' }}
-        path: __bin/Win32/Release/vcc.exe
-        if-no-files-found: error
-        retention-days: 14
-
-    - name: Package and verify EDB ROMs and keyboard mapping
-      shell: pwsh
-      run: ./scripts/PackageEdBCompanions.ps1
-
-    - name: Upload Release binaries
-      uses: actions/upload-artifact@v4
-      with:
-        name: VCC-EDB-${{ github.ref_type == 'tag' && github.ref_name || 'development' }}-Release
-        path: __bin/Win32/Release/**
-        if-no-files-found: error
-        retention-days: 14
+      - uses: actions/checkout@v4
+      - uses: microsoft/setup-msbuild@v2
+      - name: Synchronize version metadata
+        shell: pwsh
+        run: |
+          ./scripts/SetBuildVersion.ps1
+          $version = (Get-Content VERSION.txt -Raw).Trim()
+          if ($env:GITHUB_REF_TYPE -eq 'tag') { $version = $env:GITHUB_REF_NAME.TrimStart('v') }
+          "VCC_VERSION=$version" >> $env:GITHUB_ENV
+      - name: Build release (preserve existing logging-enabled final build)
+        shell: pwsh
+        run: |
+          $platform = '${{ matrix.platform }}'
+          Remove-Item Env:_CL_ -ErrorAction SilentlyContinue
+          msbuild Vcc.sln /m /p:Configuration=Release /p:Platform=$platform /bl:build-normal.binlog
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          msbuild Vcc.sln /t:Clean /p:Configuration=Release /p:Platform=$platform
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:_CL_ = '/DUSE_LOGGING'
+          msbuild Vcc.sln /m /p:Configuration=Release /p:Platform=$platform /bl:build-logging.binlog
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify executable and DLL architectures
+        shell: python
+        run: |
+          import pathlib, struct
+          root = pathlib.Path('__bin/${{ matrix.output }}/Release')
+          files = [p for p in root.iterdir() if p.suffix.lower() in ('.exe','.dll')]
+          required = {'vcc.exe','mpi.dll','fd502.dll','harddisk.dll','orch90.dll','ramdisk.dll','superide.dll','becker.dll','gmc.dll','acia.dll','sdc.dll'}
+          assert required <= {p.name.lower() for p in files}, files
+          for p in files:
+              b = p.read_bytes()
+              assert b[:2] == b'MZ', p
+              off = struct.unpack_from('<I',b,0x3c)[0]
+              assert b[off:off+4] == b'PE\x00\x00', p
+              assert struct.unpack_from('<H',b,off+4)[0] == ${{ matrix.machine }}, p
+              print('Verified:', p.name)
+      - name: Verify EXE version and package EDB companions
+        shell: pwsh
+        run: |
+          $root = '__bin/${{ matrix.output }}/Release'
+          $v = (Get-Item "$root/vcc.exe").VersionInfo
+          if ($v.FileVersion -ne $env:VCC_VERSION -or $v.ProductVersion -ne $env:VCC_VERSION) { throw "Wrong EXE version: $($v.FileVersion) / $($v.ProductVersion)" }
+          ./scripts/PackageEdBCompanions.ps1 -Platform '${{ matrix.output }}'
+          $zip = "VCC-EDB-$env:VCC_VERSION-Release-${{ matrix.suffix }}.zip"
+          Compress-Archive -Path "$root/*" -DestinationPath $zip -Force
+          Get-FileHash -LiteralPath $zip -Algorithm SHA256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VCC-EDB-${{ env.VCC_VERSION }}-Release-${{ matrix.suffix }}
+          path: VCC-EDB-${{ env.VCC_VERSION }}-Release-${{ matrix.suffix }}.zip
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: VCC-EDB-diagnostics-${{ matrix.suffix }}
+          path: '*.binlog'
+          if-no-files-found: warn
+          retention-days: 14
