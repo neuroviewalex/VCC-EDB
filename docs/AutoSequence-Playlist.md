@@ -54,7 +54,9 @@ The default AutoSequence base address is `&H7F00` and remains configurable in th
 - A write to base+1 requests the previous entry.
 - Requests are processed through the existing safe disk-switch mechanism.
 
-**For EDB software, use `CD` (volume name) or its programmatic equivalent to select required media. Do not hardcode playlist indices or assume relative ordering of content disks**. _`SEQ` is available when explicitly sequential or indexed navigation is needed._ Folder import does not change either command or the extended AutoSequence status interface. Use unique volume labels for software packs.
+**For EDB software, use `CD` (volume name) or its programmatic equivalent to select required media. Do not hardcode playlist indices or assume relative ordering of content disks**. _`SEQ` is available when explicitly sequential or indexed navigation is needed._ Folder import does not change either command or the extended AutoSequence status interface. 
+
+**Use unique volume labels for software packs.**
 
 ## Troubleshooting
 
