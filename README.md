@@ -1,3 +1,11 @@
+# VCC-EDB — official baseline v2.1.9.36
+
+**Current authoritative release:** [VCC-EDB v2.1.9.36](https://github.com/neuroviewalex/VCC-EDB/releases/tag/v2.1.9.36), approved December 3, 2026. Download the native x32 or x64 portable ZIP for your Windows system; keep the executable, matching-architecture DLLs, EDB ROMs and custom keymap together. Both architectures are built from the same source tree.
+
+- [Download v2.1.9.36](https://github.com/neuroviewalex/VCC-EDB/releases/tag/v2.1.9.36)
+- [AutoSequence playlist help — adding files and directories](docs/AutoSequence-Playlist.md)
+- [Authoritative baseline history and release SHA-256 hashes](BASELINE_HISTORY.md)
+
 ## **VCC-EDB versus official VCC 2.1.9.3**
 
 The distinction is that **VCC-EDB is intended to be a portable, EDB-configured distribution of VCC**, rather than a fundamentally different CoCo 3 emulator.
@@ -17,6 +25,8 @@ The distinction is that **VCC-EDB is intended to be a portable, EDB-configured d
 - An active disk operation is not intentionally interrupted.
 
 This provides a mechanism for multi-disk software, automated demonstrations, and EDB programs to control disk changes from inside the emulated machine.
+
+**New in v2.1.9.36:** Use **Add Directory...** in the FD-502 Drive 3 AutoSequence Playlist / Settings dialog to import all DSK files in a folder, with optional **Include subdirs**. Existing entries retain their order; duplicate paths are skipped and the 255-entry limit is enforced. Click Save to commit. See the [complete playlist help](docs/AutoSequence-Playlist.md). For applications, use EDB `CD` to select playlist media by its volume name rather than assuming a directory-import index.
 
 ### **2. Floppy controller reliability improvements**
 
@@ -181,6 +191,8 @@ VCC emulates a stock 128k CoCo 3 and additional products, including:
 - **SDC Simulator**: Simulates a COCO SDC floppy emulator.
 
 ## Obtaining VCC
+For the EDB distribution, use the [official VCC-EDB releases](https://github.com/neuroviewalex/VCC-EDB/releases). The current approved baseline is v2.1.9.36. The following link is for the upstream VCC project, not VCC-EDB.
+
 Sources and binaries for VCC versions since v2.0.1 can be found at [VCC Releases](https://github.com/VCCE/VCC/releases). It is recommended to use the "latest" release.
 
 VCC version numbering is somewhat erratic. Currently, the version number consists of "Vcc-" followed by four numbers separated by dots, for example: "Vcc-2.1.8.3". The first number represents a fork; the current fork is "2". The second number represents a major version, the third number represents releases that make additions or significant changes, and the fourth number represents bug fixes or minor changes.
@@ -189,7 +201,7 @@ VCC binaries provided before v2.1.9.3 are not digitally signed and newer version
 
 ## Building VCC
 
-VCC-EDB 2.1.9.36 provides `Release|x86` (Win32) and `Release|x64` (AMD64) configurations in the same solution. From a Visual Studio 2022 Developer Command Prompt, run `msbuild Vcc.sln /m /p:Configuration=Release /p:Platform=x86` or substitute `x64`. The respective outputs are `__bin/Win32/Release` and `__bin/x64/Release`. Do not mix DLL architectures. Existing Win32 Debug and Legacy configurations remain unchanged. Native x64 runtime qualification is required before promotion. The dual-target CI packages the EDB ROMs and custom keymap from the SHA-256-pinned v2.1.9.34 release archive.
+VCC-EDB 2.1.9.36 provides `Release|x86` (Win32) and `Release|x64` (AMD64) configurations in the same solution. From a Visual Studio 2022 Developer Command Prompt, run `msbuild Vcc.sln /m /p:Configuration=Release /p:Platform=x86` or substitute `x64`. The respective outputs are `__bin/Win32/Release` and `__bin/x64/Release`. Do not mix DLL architectures. Existing Win32 Debug and Legacy configurations remain unchanged. Both native architectures passed build and packaging checks and the isolated directory-import test harness. The project owner approved .36 as the baseline; independent interactive Windows runtime regression was not recorded in the automated verification. The dual-target CI packages the EDB ROMs and custom keymap from the SHA-256-pinned v2.1.9.34 release archive.
 VCC is written in C++ and Microsoft Visual Studio 2022 Community is used to build VCC.  VS2022 is available for free download from Microsoft. The standard VCC build will run on Windows 10 and above. Optionally Visual Studio 2022 can be used to build a "legacy" VCC version using xp build tools that will run on Windows XP.  It is planned that VCC version 2.1.9.3 will be the last version to support XP.
 
 To build VCC from the command line, launch the "Developer Command Prompt for VS 2022". From there, change to the directory containing the VCC sources and type "Build" or "BuildClean".
