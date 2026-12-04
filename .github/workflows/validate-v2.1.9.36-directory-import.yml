@@ -1,0 +1,36 @@
+name: Validate .36 directory import
+on:
+  push:
+    branches: [validate-v2.1.9.36-directory-import]
+permissions:
+  contents: read
+jobs:
+  import-test:
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86, x64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@release/v1
+        with:
+          arch: ${{ matrix.arch }}
+      - name: Extract exact importer implementation and construct test harness
+        shell: python
+        run: |
+          import pathlib
+          source = pathlib.Path('FD502/fd502.cpp').read_text(encoding='utf-8-sig')
+          start = source.index('static std::filesystem::path NormalizeAutoSequencePath(')
+          end = source.index('static INT_PTR CALLBACK AutoSequenceDialogProc(HWND hDlg, UINT message', start)
+          implementation = source[start:end]
+          harness = "#define NOMINMAX\n#include <Windows.h>\n#include <filesystem>\n#include <algorithm>\n#include <vector>\n#include <string>\n#include <fstream>\n#include <iostream>\n#include <cassert>\n#include <system_error>\n#include <utility>\nnamespace fs = std::filesystem;\nstruct AutoSequenceDialogState { std::vector<std::string> playlist; };\nstatic fs::path selected;\nstatic bool choose = true, recursive = false;\nstatic std::string message;\nstatic int refreshes = 0;\nstatic WPARAM selection = 0;\n#define IDC_AS_RECURSIVE 1045\n#define IDC_AS_PLAYLIST 1038\n#undef MessageBox\n#undef SendDlgItemMessage\nstatic int MessageBox(HWND, const char* text, const char*, UINT) { message = text; return IDOK; }\nstatic LRESULT SendDlgItemMessage(HWND, int id, UINT, WPARAM w, LPARAM) {\n    if (id == IDC_AS_RECURSIVE) return recursive ? BST_CHECKED : BST_UNCHECKED;\n    selection = w; return 0;\n}\nstatic void RefreshAutoSequenceList(HWND, const AutoSequenceDialogState&) { ++refreshes; }\nstatic bool SelectAutoSequenceDirectory(HWND, fs::path& p) { if (!choose) return false; p = selected; return true; }\nnamespace VCC { namespace Util {\ninline void FixDirSlashes(std::string& dir) {\n    if (dir.empty()) return;\n    std::replace(dir.begin(), dir.end(), '\\\\', '/');\n    if (dir.back() == '/') dir.pop_back();\n}\n}}\n"
+          tests = "\nstatic void make_disk(const fs::path& p) { std::ofstream file(p, std::ios::binary); file << \"test\"; assert(file.good()); }\nstatic std::string name(const std::string& p) { return fs::path(p).filename().string(); }\nstatic void expect(const char* s) { if (message.find(s) == std::string::npos) { std::cerr << message << \"\\nMissing: \" << s << \"\\n\"; std::abort(); } }\nint main() {\n    auto root = fs::absolute(\"autosequence-test-data\");\n    fs::remove_all(root); fs::create_directories(root/\"sub\");\n    fs::create_directories(root/\"fake.dsk\");\n    make_disk(root/\"b.dsk\"); make_disk(root/\"A.DSK\"); make_disk(root/\"ignore.txt\");\n    make_disk(root/\"sub\"/\"a.dsk\"); make_disk(root/\"sub\"/\"c.DsK\");\n    selected = root;\n    AutoSequenceDialogState s;\n    std::string duplicate = (root/\"B.DSK\").string();\n    VCC::Util::FixDirSlashes(duplicate);\n    s.playlist = {\"existing.dsk\", duplicate};\n    ImportAutoSequenceDirectory(nullptr,s);\n    assert(s.playlist.size()==3 && s.playlist[0]==\"existing.dsk\" && s.playlist[1]==duplicate);\n    assert(name(s.playlist[2])==\"A.DSK\" && selection==2 && refreshes==1);\n    expect(\"DSK files found: 2\"); expect(\"Added: 1\"); expect(\"Duplicate paths skipped: 1\");\n    recursive=true;\n    ImportAutoSequenceDirectory(nullptr,s);\n    assert(s.playlist.size()==5 && name(s.playlist[3])==\"a.dsk\" && name(s.playlist[4])==\"c.DsK\");\n    expect(\"DSK files found: 4\"); expect(\"Added: 2\"); expect(\"Duplicate paths skipped: 2\");\n    auto before=s.playlist; ImportAutoSequenceDirectory(nullptr,s);\n    assert(s.playlist==before && refreshes==2); expect(\"Added: 0\"); expect(\"Duplicate paths skipped: 4\");\n    choose=false; message.clear(); ImportAutoSequenceDirectory(nullptr,s);\n    assert(s.playlist==before && message.empty()); choose=true;\n    selected=root/\"does-not-exist\"; ImportAutoSequenceDirectory(nullptr,s);\n    assert(s.playlist==before); expect(\"could not be fully scanned\");\n    selected=root; recursive=false;\n    AutoSequenceDialogState full;\n    for (int i=0;i<254;++i) full.playlist.push_back(\"existing\"+std::to_string(i)+\".dsk\");\n    ImportAutoSequenceDirectory(nullptr,full);\n    assert(full.playlist.size()==255 && name(full.playlist.back())==\"A.DSK\");\n    expect(\"Added: 1\"); expect(\"Excluded by 255-entry limit: 1\");\n    before=full.playlist; ImportAutoSequenceDirectory(nullptr,full);\n    assert(full.playlist==before); expect(\"limited to 255 entries\");\n    fs::remove_all(root);\n    std::cout << \"PASS: nonrecursive, recursive, mixed case, duplicate path, different-directory same name, stable append, selection, repeated import, cancellation, scan failure, capacity.\\n\";\n}\n"
+          pathlib.Path('import-test.cpp').write_text(harness + implementation + tests, encoding='utf-8')
+      - name: Compile and execute native test harness
+        shell: cmd
+        run: |
+          cl /nologo /std:c++17 /EHsc /W4 import-test.cpp /Fe:import-test.exe
+          if errorlevel 1 exit /b 1
+          import-test.exe
+          if errorlevel 1 exit /b 1
