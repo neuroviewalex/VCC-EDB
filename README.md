@@ -120,6 +120,8 @@ VCC is licensed under the GNU General Public License v3.0. See the [LICENSE](COP
 With a new extended storage solution:
 Programmable disk-image playlist system...
 
+**Directory import (VCC-EDB 2.1.9.36):** Open FD-502 Drive 3 AutoSequence → Playlist / Settings. Use **Add File...** for individual images or **Add Directory...** to scan a folder for `.dsk` files (case-insensitive). Select **Include subdirs** before opening the folder picker to include nested directories; directory junctions and symlinks are not traversed. Files are appended in case-insensitive full-path order, existing entries retain their order, duplicate paths are skipped, and the 255-entry limit is enforced. The import summary reports additions, duplicates, overflow and unsupported paths. Save commits the edited playlist; Cancel discards it. This is a one-time scan, not a live directory watch.
+
     Up to 255 numbered DSK images
     Select disk using CD (by volume name) or SEQ (by index #)
 
@@ -187,7 +189,7 @@ VCC binaries provided before v2.1.9.3 are not digitally signed and newer version
 
 ## Building VCC
 
-VCC-EDB 2.1.9.35 integration candidate provides `Release|x86` (Win32) and `Release|x64` (AMD64) configurations in the same solution. From a Visual Studio 2022 Developer Command Prompt, run `msbuild Vcc.sln /m /p:Configuration=Release /p:Platform=x86` or substitute `x64`. The respective outputs are `__bin/Win32/Release` and `__bin/x64/Release`. Do not mix DLL architectures. Existing Win32 Debug and Legacy configurations remain unchanged. Native x64 runtime qualification is required before promotion. The dual-target CI packages the EDB ROMs and custom keymap from the SHA-256-pinned v2.1.9.34 release archive.
+VCC-EDB 2.1.9.36 provides `Release|x86` (Win32) and `Release|x64` (AMD64) configurations in the same solution. From a Visual Studio 2022 Developer Command Prompt, run `msbuild Vcc.sln /m /p:Configuration=Release /p:Platform=x86` or substitute `x64`. The respective outputs are `__bin/Win32/Release` and `__bin/x64/Release`. Do not mix DLL architectures. Existing Win32 Debug and Legacy configurations remain unchanged. Native x64 runtime qualification is required before promotion. The dual-target CI packages the EDB ROMs and custom keymap from the SHA-256-pinned v2.1.9.34 release archive.
 VCC is written in C++ and Microsoft Visual Studio 2022 Community is used to build VCC.  VS2022 is available for free download from Microsoft. The standard VCC build will run on Windows 10 and above. Optionally Visual Studio 2022 can be used to build a "legacy" VCC version using xp build tools that will run on Windows XP.  It is planned that VCC version 2.1.9.3 will be the last version to support XP.
 
 To build VCC from the command line, launch the "Developer Command Prompt for VS 2022". From there, change to the directory containing the VCC sources and type "Build" or "BuildClean".

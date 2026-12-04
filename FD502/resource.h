@@ -54,6 +54,8 @@
 #define IDC_AS_UP                       1041
 #define IDC_AS_DOWN                     1042
 #define IDC_AS_COUNT                    1043
+#define IDC_AS_ADD_DIRECTORY            1044
+#define IDC_AS_RECURSIVE                 1045
 
 
 // Next default values for new objects
@@ -62,7 +64,7 @@
 #ifndef APSTUDIO_READONLY_SYMBOLS
 #define _APS_NEXT_RESOURCE_VALUE        104
 #define _APS_NEXT_COMMAND_VALUE         40001
-#define _APS_NEXT_CONTROL_VALUE         1044
+#define _APS_NEXT_CONTROL_VALUE         1046
 #define _APS_NEXT_SYMED_VALUE           101
 #endif
 #endif

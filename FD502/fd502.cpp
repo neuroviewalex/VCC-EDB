@@ -38,6 +38,9 @@
 #include <mutex>
 #include <vector>
 #include <filesystem>
+#ifdef _LEGACY_VCC
+#include <shlobj.h>
+#endif
 #include "resource.h"
 #include "wd1793.h"
 #include "distortc.h"
@@ -1044,6 +1047,167 @@ static void RefreshAutoSequenceList(HWND hDlg, const AutoSequenceDialogState& st
 	SetDlgItemText(hDlg, IDC_AS_COUNT, count);
 }
 
+// Directory import is a dialog-local operation. No mounted disk or sequencer
+// register is changed until the existing Save path commits the edited playlist.
+static bool SelectAutoSequenceDirectory(HWND hDlg, std::filesystem::path& folder)
+{
+#ifdef _LEGACY_VCC
+	BROWSEINFOW browse{};
+	browse.hwndOwner = hDlg;
+	browse.lpszTitle = L"Add Drive 3 AutoSequence Directory";
+	browse.ulFlags = BIF_RETURNONLYFSDIRS;
+	auto* item = SHBrowseForFolderW(&browse);
+	if (!item) return false;
+	wchar_t path[MAX_PATH] = {};
+	const bool selected = SHGetPathFromIDListW(item, path) != FALSE;
+	CoTaskMemFree(item);
+	if (!selected) return false;
+	folder = std::filesystem::path(path);
+#else
+	FileDialog dlg;
+	dlg.setTitle("Add Drive 3 AutoSequence Directory");
+	// The existing disk paths use the ANSI file API; the folder picker uses UTF-8.
+	if (FloppyPath[0])
+		dlg.setInitialDir(std::filesystem::path(FloppyPath).u8string());
+	if (!dlg.show_folder(hDlg)) return false;
+	folder = std::filesystem::u8path(dlg.getpath());
+#endif
+	return !folder.empty();
+}
+
+static std::filesystem::path NormalizeAutoSequencePath(const std::filesystem::path& path)
+{
+	auto normalized = std::filesystem::absolute(path).lexically_normal();
+	normalized.make_preferred();
+	return normalized;
+}
+
+static bool SameAutoSequencePath(const std::filesystem::path& a, const std::filesystem::path& b)
+{
+	return CompareStringW(LOCALE_INVARIANT, NORM_IGNORECASE,
+		a.c_str(), -1, b.c_str(), -1) == CSTR_EQUAL;
+}
+
+static void ImportAutoSequenceDirectory(HWND hDlg, AutoSequenceDialogState& state)
+{
+	namespace fs = std::filesystem;
+	if (state.playlist.size() >= 255)
+	{
+		MessageBox(hDlg, "The Drive 3 AutoSequence playlist is limited to 255 entries.",
+			"AutoSequence", MB_OK | MB_ICONINFORMATION);
+		return;
+	}
+	try
+	{
+		fs::path folder;
+		if (!SelectAutoSequenceDirectory(hDlg, folder)) return;
+		folder = NormalizeAutoSequencePath(folder);
+		const bool recursive = SendDlgItemMessage(hDlg, IDC_AS_RECURSIVE, BM_GETCHECK, 0, 0) == BST_CHECKED;
+		std::vector<fs::path> disks;
+		size_t skipped_paths = 0;
+		// Do not follow junctions or directory symlinks, including loops.
+		// Enumeration errors abort the import without altering the draft playlist.
+		const auto consider = [&](const fs::directory_entry& entry)
+		{
+			if (_wcsicmp(entry.path().extension().c_str(), L".dsk") == 0 && entry.is_regular_file())
+				disks.push_back(NormalizeAutoSequencePath(entry.path()));
+		};
+		if (recursive)
+		{
+			for (fs::recursive_directory_iterator it(folder), end; it != end; ++it)
+			{
+				const DWORD attrs = GetFileAttributesW(it->path().c_str());
+				if (attrs == INVALID_FILE_ATTRIBUTES)
+					throw fs::filesystem_error("Cannot inspect directory entry", it->path(),
+						std::error_code(static_cast<int>(GetLastError()), std::system_category()));
+				if ((attrs & FILE_ATTRIBUTE_DIRECTORY) && (attrs & FILE_ATTRIBUTE_REPARSE_POINT))
+					it.disable_recursion_pending();
+				consider(*it);
+			}
+		}
+		else
+		{
+			for (const auto& entry : fs::directory_iterator(folder)) consider(entry);
+		}
+		// Sort the imported batch by full path, case-insensitively, with a stable
+		// ordinal tie-breaker. Never reorder existing playlist entries.
+		std::sort(disks.begin(), disks.end(), [](const fs::path& a, const fs::path& b)
+		{
+			const int comparison = CompareStringW(LOCALE_INVARIANT, NORM_IGNORECASE,
+				a.c_str(), -1, b.c_str(), -1);
+			return comparison == CSTR_LESS_THAN ||
+				((comparison == CSTR_EQUAL || comparison == 0) && a.native() < b.native());
+		});
+
+		std::vector<fs::path> known;
+		known.reserve(255);
+		for (const auto& path : state.playlist)
+		{
+			// Existing entries are retained even if a path can no longer be normalized.
+			try { known.push_back(NormalizeAutoSequencePath(fs::path(path))); }
+			catch (const fs::filesystem_error&) {}
+		}
+		std::vector<std::string> additions;
+		additions.reserve(255 - state.playlist.size());
+		size_t duplicates = 0, over_limit = 0;
+		for (const auto& disk : disks)
+		{
+			if (std::any_of(known.begin(), known.end(), [&](const fs::path& p)
+				{ return SameAutoSequencePath(p, disk); }))
+			{
+				++duplicates;
+				continue;
+			}
+			std::string path;
+			try
+			{
+				// FD-502 uses CreateFileA and fixed MAX_PATH buffers. Reject a path
+				// that cannot round-trip through the existing narrow representation.
+				path = disk.string();
+				if (path.size() >= MAX_PATH || fs::path(path).native() != disk.native())
+				{
+					++skipped_paths;
+					continue;
+				}
+			}
+			catch (const fs::filesystem_error&)
+			{
+				++skipped_paths;
+				continue;
+			}
+			if (state.playlist.size() + additions.size() >= 255)
+			{
+				++over_limit;
+				continue;
+			}
+			VCC::Util::FixDirSlashes(path);
+			known.push_back(disk);
+			additions.push_back(std::move(path));
+		}
+
+		const size_t first = state.playlist.size();
+		// Commit the completed batch to the dialog only after scanning succeeds.
+		state.playlist.insert(state.playlist.end(), additions.begin(), additions.end());
+		if (!additions.empty())
+		{
+			RefreshAutoSequenceList(hDlg, state);
+			SendDlgItemMessage(hDlg, IDC_AS_PLAYLIST, LB_SETCURSEL, static_cast<WPARAM>(first), 0);
+		}
+		const std::string summary = "DSK files found: " + std::to_string(disks.size()) +
+			"\nAdded: " + std::to_string(additions.size()) +
+			"\nDuplicate paths skipped: " + std::to_string(duplicates) +
+			"\nExcluded by 255-entry limit: " + std::to_string(over_limit) +
+			"\nUnsupported or too-long paths: " + std::to_string(skipped_paths) +
+			"\n\nClick Save to apply the playlist.";
+		MessageBox(hDlg, summary.c_str(), "AutoSequence Directory Import", MB_OK | MB_ICONINFORMATION);
+	}
+	catch (const std::exception&)
+	{
+		MessageBox(hDlg, "The directory could not be fully scanned. Check access permissions and try again.",
+			"AutoSequence Directory Import", MB_OK | MB_ICONWARNING);
+	}
+}
+
 static INT_PTR CALLBACK AutoSequenceDialogProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam)
 {
 	auto* state = reinterpret_cast<AutoSequenceDialogState*>(GetWindowLongPtr(hDlg, GWLP_USERDATA));
@@ -1093,6 +1257,10 @@ static INT_PTR CALLBACK AutoSequenceDialogProc(HWND hDlg, UINT message, WPARAM w
 					}
 				}
 			}
+			return TRUE;
+
+		case IDC_AS_ADD_DIRECTORY:
+			ImportAutoSequenceDirectory(hDlg, *state);
 			return TRUE;
 
 		case IDC_AS_REMOVE:
