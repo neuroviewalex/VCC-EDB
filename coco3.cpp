@@ -175,8 +175,9 @@ void UpdateAudio()
 	}
 #endif // USE_DEBUG_AUDIOTAPE
 
-	// keep audio system full by tiny expansion of sound
-	if (AudioFreeBlockCount > 1 && AudioIndex < sizeof(AudioBuffer)/sizeof(*AudioBuffer)
+	// Legacy host correction. EDB produces precisely scheduled guest
+	// samples; never insert synthetic duplicate samples into that stream.
+	if (!EdbProfile() && AudioFreeBlockCount > 1 && AudioIndex < sizeof(AudioBuffer)/sizeof(*AudioBuffer)
 		&& (AudioIndex & 63) == 1)
 	{
 		unsigned int last = AudioBuffer[AudioIndex - 1];
@@ -216,6 +217,14 @@ float RenderFrame (SystemState *RFState)
 {
 	static unsigned int FrameCounter=0;
 
+	// Latch field geometry for EDB timing. Mode changes can still update
+	// the drawing registers, but cannot shorten or lengthen this field.
+	const bool fixedField = EdbProfile();
+	const unsigned fieldTopOff = TopOffScreen, fieldTop = TopBoarder;
+	const unsigned fieldActive = LinesperScreen, fieldBottom = BottomBoarder;
+	const unsigned fieldEnd = edbclock::trailing_blank(fieldTopOff, fieldTop,
+		fieldActive, fieldBottom);
+
 	// once per frame
 	LastMotorState = GetMotorState();
 	AudioFreeBlockCount = GetFreeBlockCount();
@@ -247,7 +256,7 @@ float RenderFrame (SystemState *RFState)
 	}
 
 	// Top Border actually begins here, but is offscreen
-	for (RFState->LineCounter = 0; RFState->LineCounter < TopOffScreen; RFState->LineCounter++)
+	for (RFState->LineCounter = 0; RFState->LineCounter < (fixedField ? fieldTopOff : TopOffScreen); RFState->LineCounter++)
 	{
 		HLINE();
 	}
@@ -259,7 +268,7 @@ float RenderFrame (SystemState *RFState)
 
 	// Visible Top Border begins here. (Remove 4 lines for centering)
 	RFState->Debugger.TraceCaptureScreenEvent(VCC::TraceEvent::ScreenTopBorder, 0);
-	for (RFState->LineCounter = 0; RFState->LineCounter < TopBoarder; RFState->LineCounter++)
+	for (RFState->LineCounter = 0; RFState->LineCounter < (fixedField ? fieldTop : TopBoarder); RFState->LineCounter++)
 	{
 		HLINE();
 		if (drawFrame)
@@ -268,7 +277,7 @@ float RenderFrame (SystemState *RFState)
 
 	// Main Screen begins here: LPF = 192, 200 (actually 199), 225
 	RFState->Debugger.TraceCaptureScreenEvent(VCC::TraceEvent::ScreenRender, 0);
-	for (RFState->LineCounter = 0; RFState->LineCounter < LinesperScreen; RFState->LineCounter++)		
+	for (RFState->LineCounter = 0; RFState->LineCounter < (fixedField ? fieldActive : LinesperScreen); RFState->LineCounter++)		
 	{
 		HLINE();
 		if (drawFrame)
@@ -277,7 +286,7 @@ float RenderFrame (SystemState *RFState)
 
 	// Bottom Border begins here.
 	RFState->Debugger.TraceCaptureScreenEvent(VCC::TraceEvent::ScreenBottomBorder, 0);
-	for (RFState->LineCounter=0;RFState->LineCounter < BottomBoarder;RFState->LineCounter++)
+	for (RFState->LineCounter=0;RFState->LineCounter < (fixedField ? fieldBottom : BottomBoarder);RFState->LineCounter++)
 	{
 		HLINE();
 		if (drawFrame)
@@ -292,7 +301,7 @@ float RenderFrame (SystemState *RFState)
 	}
 
 	// Bottom Border continues but is offscreen
-	for (RFState->LineCounter = 0; RFState->LineCounter < BottomOffScreen; RFState->LineCounter++)
+	for (RFState->LineCounter = 0; RFState->LineCounter < (fixedField ? fieldEnd : BottomOffScreen); RFState->LineCounter++)
 	{
 		HLINE();
 	}

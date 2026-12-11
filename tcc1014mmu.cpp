@@ -152,7 +152,13 @@ VCC::MMUState GetMMUState()
 
 void GetMMUPage(size_t page, std::array<unsigned char, 8192>& outBuffer)
 {
-	auto offset = page * 8192;
+	// Debugger inspection must not access an unallocated physical bank.
+	if (mem_initializing || !memory || page >= RamSize / outBuffer.size())
+	{
+		outBuffer.fill(0xff);
+		return;
+	}
+	const auto offset = page * outBuffer.size();
 	std::copy(memory + offset, memory + offset + outBuffer.size(), outBuffer.begin());
 }
 

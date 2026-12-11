@@ -22,6 +22,30 @@ int main() {
     for(int i=0;i<44100;++i) sum+=clock.cycles(1e9/44100.0);
     assert(std::abs(sum-125284075.0)<=1.0/1024.0);
     clock.reset(); assert(clock.cycles(0)==0); assert(clock.cycles(1e9)==125284075.0);
+    static_assert(trailing_blank(11,25,192,22)==5, "192-line field");
+    static_assert(trailing_blank(14,19,199,21)==2, "199-line field");
+    static_assert(trailing_blank(11,8,225,6)==5, "225-line field");
+    // 60 complete fields must generate exactly 44,100 scheduled samples.
+    Deadline rasterAudio;
+    rasterAudio.arm(tick_hz,44100);
+    Timeline fieldClock;
+    unsigned samples=0;
+    for(unsigned frame=0;frame<60;++frame) {
+        for(unsigned lineNo=0;lineNo<field_lines;++lineNo) {
+            auto remaining=fieldClock.quantize(1e9/(field_hz*field_lines));
+            while (remaining >= rasterAudio.remaining()) {
+                remaining -= rasterAudio.remaining();
+                rasterAudio.advance(rasterAudio.remaining());
+                assert(rasterAudio.due());
+                rasterAudio.reload();
+                ++samples;
+            }
+            rasterAudio.advance(remaining);
+        }
+    }
+    // Floating conversion can land one tick short at an exact boundary.
+    // The next sub-tick is carried, not discarded.
+    assert(samples==44100 || (samples==44099 && rasterAudio.remaining()==1));
     Deadline audio, timer;
     audio.arm(tick_hz,44100);
     timer.arm(17*4*resolution);

@@ -9872,6 +9872,8 @@ void GimeReset()
 	CC2Offset=0;
 	Hoffset=0;
 	VerticalOffsetRegister=0;
+	// Establish valid default raster geometry before the first instruction.
+	SetLinesperScreen(0);
 	MiscReset();
 	return;
 }

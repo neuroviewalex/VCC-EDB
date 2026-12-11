@@ -880,14 +880,16 @@ void DoHardReset(SystemState* const HRState)
 
 void SoftReset()
 {
-	mc6883_reset();
-	PiaReset();
-	CPUReset();
-	GimeReset();
-	GimeRegistersReset();
+	// Establish the ROM/MMU and device reset state before fetching VRESET.
+	// Soft reset still preserves physical RAM and mounted media.
 	MmuReset();
 	LoadRom();
+	mc6883_reset();
+	PiaReset();
+	GimeReset();
+	GimeRegistersReset();
 	ResetBus();
+	CPUReset();
 	EmuState.TurboSpeedFlag=1;
 	SetCPUMultiplyerFlag(0);
 	return;

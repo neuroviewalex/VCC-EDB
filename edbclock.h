@@ -37,6 +37,14 @@ public:
 // Relative integer deadlines avoid overflow and preserve phase across rebase.
 // A rational period distributes sub-tick residue across successive events.
 using Tick = std::uint64_t;
+constexpr unsigned field_lines = 262;
+constexpr unsigned field_hz = 60;
+// Four VSYNC and three post-VSYNC lines precede the display layout.
+constexpr unsigned trailing_blank(unsigned topOff, unsigned top,
+                                   unsigned active, unsigned bottom) {
+    const auto used = 7u + topOff + top + active + bottom;
+    return used < field_lines ? field_lines - used : 0;
+}
 constexpr Tick slow_ticks = 16 * resolution;
 class Deadline {
     Tick numerator_ = 0, denominator_ = 1, phase_ = 0, remaining_ = 0;
