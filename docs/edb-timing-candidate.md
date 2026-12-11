@@ -13,3 +13,5 @@ Outstanding: full event scheduler migration, instruction boundary timing, native
 Follow-up: restrict exact fast scheduling to the configured EDB profile, maintain draw frame counter, use bounded absolute QPC deadlines with fractional tick carry, reject stale staged AutoSequence requests using a host epoch, and detect short sector writes. Full integration tests remain outstanding.
 
 Playlist follow-up: avoid full INI rewrite and synchronous UI notification on each mount; derive NEXT/PREV from mounted media; clean invalid disk handles and validate basic geometry; complete transfers on heartbeat without fictitious lost-data bytes; retain pending requests until idle; use CPU-aware word reads and all registered watch ranges; clear FD502 and GIME reset state. Native FD502 DLL regression added to x64 CI with disposable images. Direct DLL tests do not replace MPI or EDB boot qualification.
+
+Native x64 test now exercises the same disposable-image suite both directly and via MPI slot 4, including activation/watch routing. Portable exact clock tests are also a CI gate. No EDB boot, application timing or 8 MiB guest execution claim is made based solely on these tests.

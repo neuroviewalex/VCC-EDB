@@ -9,6 +9,14 @@ on:
 permissions:
   contents: read
 jobs:
+  clock-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and test exact EDB clock budget
+        run: |
+          g++ -std=c++14 -Wall -Wextra -Werror -fsanitize=undefined tests/edbclock_test.cpp -o edbclock_test
+          ./edbclock_test
   build:
     name: Release ${{ matrix.platform }}
     runs-on: windows-2022
@@ -47,11 +55,13 @@ jobs:
           $env:_CL_ = '/DUSE_LOGGING'
           msbuild Vcc.sln /m /p:Configuration=Release /p:Platform=$platform /bl:build-logging.binlog
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Native FD502 AutoSequence regression (x64)
+      - name: Native FD502 and MPI AutoSequence regression (x64)
         if: matrix.platform == 'x64'
         shell: pwsh
         run: |
           python tests/fd502_autosequence_test.py __bin/x64/Release/fd502.dll
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tests/fd502_autosequence_test.py __bin/x64/Release/fd502.dll __bin/x64/Release/mpi.dll
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify executable and DLL architectures
         shell: python

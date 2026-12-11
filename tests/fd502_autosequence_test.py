@@ -1,12 +1,14 @@
-"""Native Windows FD502 DLL regression with disposable DSK images.
-Direct cartridge ABI coverage; does not claim MPI or guest EDB runtime coverage.
+"""Native Windows FD502 and MPI DLL regression with disposable DSK images.
+Direct and routed cartridge ABI coverage; does not claim guest EDB runtime coverage.
 """
 import ctypes as C
 import pathlib
 import sys
 import tempfile
 
-dll = C.CDLL(str(pathlib.Path(sys.argv[1]).resolve()))
+fd502_path = pathlib.Path(sys.argv[1]).resolve()
+via_mpi = len(sys.argv) > 2
+dll = C.CDLL(str(pathlib.Path(sys.argv[2]).resolve() if via_mpi else fd502_path))
 B, W, Z, P = C.c_ubyte, C.c_ushort, C.c_size_t, C.c_void_p
 IRQ = C.CFUNCTYPE(None, Z, C.c_int, C.c_int)
 LINE = C.CFUNCTYPE(None, Z, C.c_bool)
@@ -61,9 +63,17 @@ with tempfile.TemporaryDirectory(prefix='vcc-edb-test-') as temp:
     ini = root / 'test.ini'
     ini.write_text('[FD-502 AutoSequence]\nMemoryAddress=32512\nWrap=1\nPlaylistCount=3\nCurrentEntry=0\n'
                    f'Entry001={a}\nEntry002={b}\nEntry003={missing}\n', encoding='ascii')
+    if via_mpi:
+        with ini.open('a', encoding='ascii') as handle:
+            handle.write(f'\n[MPI]\nSWPOSITION=3\nSLOT4={fd502_path}\n')
     init(0, str(ini).encode('mbcs'), None, C.byref(cb))
     try:
-        assert (0, BASE, True) in watches
+        assert (4 if via_mpi else 0, BASE, True) in watches, watches
+        if via_mpi:
+            # Verify MPI suppresses the virtual overlay until guest activation.
+            out = B()
+            assert not read(BASE+5, C.byref(out))
+            write_port(0x7f, 0xff) # SCS/CTS slot 4
         poke(0xed, BASE+2)
         assert (peek(2), peek(5), peek(6)) == (3, 0xed, 1)
         request(1, 2, 1)
@@ -95,7 +105,7 @@ with tempfile.TemporaryDirectory(prefix='vcc-edb-test-') as temp:
         assert sector() == bytes([0x73])*256
         request(1, 2, 1)
         assert sector() == bytes([0x31])*256
-        print('PASS direct FD502 ABI: watch, signature, selection, sector bytes, failure rollback, previous, invalid, busy defer, write completion, reset cancellation')
+        print('PASS ' + ('MPI-routed' if via_mpi else 'direct') + ' FD502 ABI: watch, signature, selection, sector bytes, failure rollback, previous, invalid, busy defer, write completion, reset cancellation')
     finally:
         terminate()
     assert a.read_bytes() == bytes([0x31])*161280
