@@ -93,14 +93,25 @@ double NanosToInterrupt=0;
 static int IntEnable=0;
 static int SndEnable=1;
 static int OverClock=1;
-static edbclock::SliceClock edbSliceClock;
+// The EDB profile owns a master-tick timeline at both guest clock speeds.
+static edbclock::Timeline edbTimeline;
+static edbclock::Deadline edbTimer, edbAudio;
+static bool edbTimelineActive = false;
+static bool edbCpuRunning = false;
+static bool edbTimerDirty = true, edbAudioDirty = true;
+bool EdbCpuYieldRequested = false;
+static bool EdbProfile()
+{
+	return EmuState.OverclockFlag &&
+		EmuState.DoubleSpeedMultiplyer == edbclock::multiplier;
+}
+static void EdbRequestBoundary()
+{
+	if (edbCpuRunning) EdbCpuYieldRequested = true;
+}
 static double ScheduledCycles(double nanoseconds)
 {
-	// EDB preset only: retain the ordinary VCC timing path for stock speeds.
-	return OverClock == edbclock::multiplier && EmuState.OverclockFlag
-		&& EmuState.DoubleSpeedMultiplyer == edbclock::multiplier
-		? edbSliceClock.cycles(nanoseconds)
-		: nanoseconds * CyclesPerLine * OverClock / NanosPerLine;
+	return nanoseconds * CyclesPerLine * OverClock / NanosPerLine;
 }
 static unsigned char SoundOutputMode=0;	//Default to Speaker 1= Cassette
 static double emulatedCycles;
@@ -338,6 +349,7 @@ void HSYNC(unsigned char level)
 
 void SetClockSpeed(unsigned int Cycles)
 {
+	if (OverClock != Cycles) EdbRequestBoundary();
 	OverClock=Cycles;
 	return;
 }
@@ -418,6 +430,84 @@ _inline void HLINE()
 	HSYNC(1);
 }
 
+static void EdbRefreshDeadlines()
+{
+	using namespace edbclock;
+	if (edbTimerDirty)
+	{
+		edbTimerDirty = false;
+		if (!IntEnable) edbTimer.disable();
+		else
+		{
+			const auto count = static_cast<Tick>(UnxlatedTickCounter) + 1;
+			if (TimerClockRate) edbTimer.arm(count * 4 * resolution);
+			else edbTimer.arm(count * tick_hz,
+				static_cast<Tick>(TARGETFRAMERATE * LINESPERSCREEN));
+		}
+	}
+	if (edbAudioDirty)
+	{
+		edbAudioDirty = false;
+		if (!SndEnable || SoundRate == 0) edbAudio.disable();
+		else edbAudio.arm(tick_hz, SoundRate);
+	}
+}
+
+static void EdbCPUCycle(double nanoseconds)
+{
+	using namespace edbclock;
+	if (!edbTimelineActive)
+	{
+		edbTimeline.reset();
+		edbTimerDirty = edbAudioDirty = true;
+		edbTimelineActive = true;
+	}
+	EdbRefreshDeadlines();
+	auto remaining = edbTimeline.quantize(nanoseconds);
+	while (remaining > 0)
+	{
+		if (EmuState.Debugger.IsHalted()) break;
+		auto step = remaining;
+		if (edbTimer.active() && edbTimer.remaining() < step) step = edbTimer.remaining();
+		if (edbAudio.active() && edbAudio.remaining() < step) step = edbAudio.remaining();
+		const auto cycleTicks = OverClock == multiplier ? fast_ticks : slow_ticks;
+		const int requested = edbTimeline.budget(step, cycleTicks);
+		EdbCpuYieldRequested = false;
+		edbCpuRunning = true;
+		const int unused = requested > 0 ? CPUExec(requested) : 0;
+		edbCpuRunning = false;
+		if (EmuState.Debugger.IsHalted())
+		{
+			// A host pause must not create a backlog of executable CPU time.
+			edbTimeline.reset();
+			break;
+		}
+		const auto elapsed = edbTimeline.finish(step, cycleTicks, requested, unused,
+			EdbCpuYieldRequested);
+		remaining -= elapsed;
+		edbTimer.advance(elapsed);
+		edbAudio.advance(elapsed);
+
+		// Guest register changes are committed at the instruction boundary.
+		// A reprogrammed timer supersedes its old pending deadline.
+		if (!edbTimerDirty && edbTimer.due())
+		{
+			edbTimer.reload();
+			GimeAssertTimerInterupt();
+		}
+		if (!edbAudioDirty && edbAudio.due())
+		{
+			edbAudio.reload();
+			AudioEvent();
+		}
+		EdbRefreshDeadlines();
+	}
+	EdbCpuYieldRequested = false;
+	// Keep the legacy countdowns coherent for explicit host profile changes.
+	NanosToInterrupt = edbTimer.remaining() * (1.0e9 / tick_hz);
+	NanosToSoundSample = edbAudio.remaining() * (1.0e9 / tick_hz);
+}
+
 _inline void CPUCycle(double NanosToRun)
 {
 	// CPU is in a halted state.
@@ -427,6 +517,16 @@ _inline void CPUCycle(double NanosToRun)
 	}
 
 	EmuState.Debugger.TraceEmulatorCycle(VCC::TraceEvent::EmulatorCycle, 10, NanosToRun, 0, 0, 0, 0);
+	if (EdbProfile())
+	{
+		EdbCPUCycle(NanosToRun);
+		return;
+	}
+	if (edbTimelineActive)
+	{
+		edbTimelineActive = false;
+		CycleDrift = 0;
+	}
 	NanosThisLine += NanosToRun;
 	double emulationCycles = 0, emulationDrift = 0;
 	while (NanosThisLine >= 1)
@@ -521,9 +621,15 @@ void SetTimerInteruptState(unsigned char State)
 
 void SetInteruptTimer(unsigned int Timer)
 {
+	const bool first = !IntEnable;
 	UnxlatedTickCounter=(Timer & 0xFFF);
 	SetMasterTickCounter();
 	IntEnable = 1;  // Gime always sets timer flag when timer expires.  EJJ 25oct24
+	if (first)
+	{
+		edbTimerDirty = true;
+		EdbRequestBoundary();
+	}
 	return;
 }
 
@@ -544,6 +650,8 @@ void SetMasterTickCounter()
 	{
 		OldMaster=MasterTickCounter;
 		NanosToInterrupt=MasterTickCounter;
+		edbTimerDirty = true;
+		EdbRequestBoundary();
 	}
 	return;
 }
@@ -559,7 +667,12 @@ void MiscReset()
 	UnxlatedTickCounter=0;
 	OldMaster=0;
 	NanosToInterrupt=0;
-	edbSliceClock.reset();
+	edbTimeline.reset();
+	edbTimer.disable();
+	edbAudio.disable();
+	edbTimelineActive = false;
+	edbCpuRunning = EdbCpuYieldRequested = false;
+	edbTimerDirty = edbAudioDirty = true;
 //*************************
 	SoundInterupt=0;//PICOSECOND/44100;
 	NanosToSoundSample=SoundInterupt;
@@ -569,15 +682,24 @@ void MiscReset()
 	NanosThisLine=0;
 	IntEnable=0;
 	AudioIndex=0;
+	if (SoundOutputMode == 1 && CassIndex)
+		FlushCassetteBuffer(CassBuffer,&CassIndex);
+	CassIndex = CassBufferSize = 0;
+	SoundOutputMode = 0;
+	AudioEvent = AudioOut;
 	ResetAudio();
-	// ResetAudio initializes the tape rate; restore the active output rate.
-	SetAudioRate(SoundOutputMode == 0 ? AUDIO_RATE : GetTapeRate());
+	SetAudioRate(AUDIO_RATE);
 	return;
 }
 
 unsigned int SetAudioRate (unsigned int Rate)
 {
 
+	if (SoundRate != Rate || edbAudioDirty)
+	{
+		edbAudioDirty = true;
+		EdbRequestBoundary();
+	}
 	SndEnable=1;
 	SoundInterupt=0;
 	// Changing audio rate must not discard CPU instruction debt.
@@ -696,14 +818,12 @@ void CassIn()
 
 void SetSndOutMode(unsigned char Mode)  //0 = Speaker 1= Cassette Out 2=Cassette In
 {
-	static unsigned char LastMode=0;
-
-	if (Mode == LastMode) return;
+	if (Mode == SoundOutputMode) return;
 
 	switch (Mode)
 	{
 	case 0:
-		if (LastMode==1)	//Send the last bits to be encoded
+		if (SoundOutputMode==1)	//Send the last bits to be encoded
 			FlushCassetteBuffer(CassBuffer,&CassIndex);
 
 		AudioEvent=AudioOut;
@@ -721,7 +841,6 @@ void SetSndOutMode(unsigned char Mode)  //0 = Speaker 1= Cassette Out 2=Cassette
 		break;
 	}
 
-	LastMode=Mode;
 	SoundOutputMode=Mode;
 }
 

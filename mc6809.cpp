@@ -22,6 +22,7 @@ This file is part of VCC (Virtual Color Computer).
 #include "mc6809.h"
 #include "mc6809defs.h"
 #include "tcc1014mmu.h"
+#include "coco3.h"
 #include "OpDecoder.h"
 #include "Disassembler.h"
 
@@ -117,6 +118,8 @@ void MC6809Reset()
 	cc[I]=true;
 	cc[F]=true;
 	SyncWaiting=0;
+	CycleCounter=0;
+	HaltedInsPending=0;
 	ClearInterrupts();
 	pc.Reg=MemRead16(VRESET);	//PC gets its reset vector
 	SetMapType(0);
@@ -422,6 +425,8 @@ int MC6809Exec(int CycleFor)
 		}
 
 		PrevCycleCount = CycleCounter;
+		// Recompute integer timer/audio/clock deadlines after the current opcode.
+		if (EdbCpuYieldRequested) break;
 
 	} // End instruction loop
 

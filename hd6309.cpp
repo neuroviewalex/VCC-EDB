@@ -24,6 +24,7 @@ This file is part of VCC (Virtual Color Computer).
 #include "hd6309.h"
 #include "hd6309defs.h"
 #include "tcc1014mmu.h"
+#include "coco3.h"
 #include <vcc/util/logger.h>
 #include "string.h"
 #include "OpDecoder.h"
@@ -238,11 +239,16 @@ void HD6309Reset()
 		cc[index]=0;
 	for(index=0;index<=7;index++)
 		md[index]=0;
+	setmd(0); // restore emulation-mode cycle tables, not just MD bits
 	mdbits=getmd();
+	DoingTFM = false;
+	gCycleFor = 0;
 	dp.Reg=0;
 	cc[I]=1;
 	cc[F]=1;
 	SyncWaiting=0;
+	CycleCounter=0;
+	HaltedInsPending=0;
 	ClearInterrupts();
 	PC_REG=MemRead16(VRESET);	//PC gets its reset vector
 	SetMapType(0);	//shouldn't be here
@@ -7105,6 +7111,8 @@ int HD6309Exec(int CycleFor)
 			JS_Ramp_Clock += CycleCounter-PrevCycleCount;
 		}
 		PrevCycleCount = CycleCounter;
+		// Recompute integer timer/audio/clock deadlines after the current opcode.
+		if (EdbCpuYieldRequested) break;
 
 	}//End While
 
@@ -7505,7 +7513,7 @@ void setmd (unsigned char binmd)
 	for (bit=0;bit<=1;bit++)
 		md[bit]=!!(binmd & (1<<bit));
 
-	for(short i = 0 ; i < 24 ; i++)
+	for(size_t i = 0; i < sizeof(NatEmuCycles)/sizeof(*NatEmuCycles); ++i)
 	{
 		*NatEmuCycles[i] = InsCycles[md[NATIVE6309]][i];
 	}

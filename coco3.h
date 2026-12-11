@@ -30,6 +30,8 @@ struct DisplayDetails
 };
 
 
+// Set only while the EDB scheduler is executing an instruction slice.
+extern bool EdbCpuYieldRequested;
 void SetClockSpeed(unsigned int Cycles);
 void SetLinesperScreen(unsigned char Lines);
 DisplayDetails GetDisplayDetails(const int clientWidth, const int clientHeight);
