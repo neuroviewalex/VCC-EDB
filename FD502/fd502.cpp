@@ -139,6 +139,8 @@ static constexpr unsigned char AUTO_SEQUENCE_STAGING_DRIVE = 5;
 static bool gAutoSequenceWrap = true;
 static int gAutoSequenceCurrentEntry = -1;
 static bool gAutoSequenceInFlight = false;
+// Host-only epoch: invalidates pending staged media on reset/config changes.
+static unsigned long long gAutoSequenceEpoch = 0;
 static bool gAutoSequenceExtended = false; // Opt-in via write 0xED to base+2
 static unsigned char gAutoSequenceStatus = 0; // 0 idle, 1 pending, 2 success, 3 invalid, 4 mount error, 5 unavailable, 6 overflow
 static unsigned char gAutoSequenceLastRequested = 0;
@@ -159,7 +161,7 @@ static void LoadAutoSequenceConfig();
 static void SaveAutoSequenceConfigLocked();
 static void RegisterAutoSequenceWatch();
 static void ProcessPendingAutoSequence();
-static bool ReplaceDrive3Image(const std::string& path);
+static bool StageDrive3Image(const std::string& path);
 
 //----------------------------------------------------------------------------
 extern "C"
@@ -217,6 +219,7 @@ extern "C"
 		ResetController();
 		{
 			std::lock_guard<std::mutex> lock(gAutoSequenceMutex);
+			++gAutoSequenceEpoch;
 			gAutoSequenceRequests.clear();
 			gAutoSequenceInFlight = false;
 			gAutoSequenceExtended = false;
@@ -323,6 +326,7 @@ extern "C"
 		SetCpuMemoryWriteWatch = nullptr;
 		{
 			std::lock_guard<std::mutex> lock(gAutoSequenceMutex);
+			++gAutoSequenceEpoch;
 			gAutoSequenceRequests.clear();
 			gAutoSequenceInFlight = false;
 			gAutoSequenceExtended = false;
@@ -836,6 +840,7 @@ static void LoadAutoSequenceConfig()
 {
 	std::lock_guard<std::mutex> lock(gAutoSequenceMutex);
 	gAutoSequencePlaylist.clear();
+	++gAutoSequenceEpoch;
 	gAutoSequenceRequests.clear();
 	gAutoSequenceExtended = false;
 	gAutoSequenceInFlight = false;
@@ -912,7 +917,7 @@ static void RegisterAutoSequenceWatch()
 	SetCpuMemoryWriteWatch(gSlotId, address, enabled);
 }
 
-static bool ReplaceDrive3Image(const std::string& path)
+static bool StageDrive3Image(const std::string& path)
 {
 	if (!FdcIsIdle())
 		return false;
@@ -921,7 +926,6 @@ static bool ReplaceDrive3Image(const std::string& path)
 	// storage: CurrentDisk can legitimately equal NONE while the FDC is idle.
 	// Slot 5 is a private staging slot outside the four emulated drives and
 	// the NONE sentinel.
-	const unsigned char drive3_head_position = gVirtualDrive[3].HeadPosition;
 	if (gVirtualDrive[AUTO_SEQUENCE_STAGING_DRIVE].FileHandle != nullptr)
 		unmount_disk_image(AUTO_SEQUENCE_STAGING_DRIVE);
 
@@ -931,8 +935,14 @@ static bool ReplaceDrive3Image(const std::string& path)
 		return false;
 	}
 
-	// The physical drive head remains at its existing track while media changes.
-	gVirtualDrive[AUTO_SEQUENCE_STAGING_DRIVE].HeadPosition = drive3_head_position;
+	return true;
+}
+
+// Called with gAutoSequenceMutex held, after revalidating the request epoch.
+static void CommitStagedDrive3Image()
+{
+	// The physical drive head remains at its current track when media changes.
+	gVirtualDrive[AUTO_SEQUENCE_STAGING_DRIVE].HeadPosition = gVirtualDrive[3].HeadPosition;
 
 	// Drive 3 may previously have represented a raw physical device.
 	// Once the staged DSK replaces it, clear the old physical-drive mapping.
@@ -941,7 +951,6 @@ static bool ReplaceDrive3Image(const std::string& path)
 
 	std::swap(gVirtualDrive[3], gVirtualDrive[AUTO_SEQUENCE_STAGING_DRIVE]);
 	unmount_disk_image(AUTO_SEQUENCE_STAGING_DRIVE); // closes former Drive 3 media
-	return true;
 }
 
 static void ProcessPendingAutoSequence()
@@ -950,17 +959,19 @@ static void ProcessPendingAutoSequence()
 		return;
 
 	AutoSequenceRequest request{};
+	unsigned long long request_epoch = 0;
 	int target = -1;
 	std::string target_path;
 
 	{
 		std::lock_guard<std::mutex> lock(gAutoSequenceMutex);
-		if (gAutoSequenceRequests.empty() || gAutoSequencePlaylist.empty())
+		if (gAutoSequenceInFlight || gAutoSequenceRequests.empty() || gAutoSequencePlaylist.empty())
 			return;
 
 		request = gAutoSequenceRequests.front();
 		gAutoSequenceRequests.pop_front();
 		gAutoSequenceInFlight = true;
+		request_epoch = gAutoSequenceEpoch;
 
 		const int current_entry = gAutoSequenceCurrentEntry;
 		const int playlist_size = static_cast<int>(gAutoSequencePlaylist.size());
@@ -1007,27 +1018,46 @@ static void ProcessPendingAutoSequence()
 	if (!FdcIsIdle())
 	{
 		std::lock_guard<std::mutex> lock(gAutoSequenceMutex);
-		gAutoSequenceRequests.push_front(request);
-		gAutoSequenceInFlight = false;
+		if (request_epoch == gAutoSequenceEpoch)
+		{
+			gAutoSequenceRequests.push_front(request);
+			gAutoSequenceInFlight = false;
+		}
 		return;
 	}
 
+	// Stage potentially slow file I/O outside the sequencer lock.
 	const bool already_mounted =
 		gVirtualDrive[3].FileHandle != nullptr &&
 		_stricmp(gVirtualDrive[3].ImageName, target_path.c_str()) == 0;
-
-	if (!already_mounted && !ReplaceDrive3Image(target_path))
-	{
-		DLOG_C("AutoSequence: could not mount playlist entry %d: %s\n", target + 1, target_path.c_str());
-		std::lock_guard<std::mutex> lock(gAutoSequenceMutex);
-		gAutoSequenceStatus = 4;
-		gAutoSequenceInFlight = false;
-		++gAutoSequenceGeneration;
-		return;
-	}
+	const bool staged = !already_mounted && StageDrive3Image(target_path);
 
 	{
 		std::lock_guard<std::mutex> lock(gAutoSequenceMutex);
+		// A reset or playlist edit invalidates the old selection. Never publish
+		// its result or overwrite the current request's status.
+		if (request_epoch != gAutoSequenceEpoch)
+		{
+			if (staged) unmount_disk_image(AUTO_SEQUENCE_STAGING_DRIVE);
+			return;
+		}
+		if (!FdcIsIdle() || (already_mounted &&
+			(gVirtualDrive[3].FileHandle == nullptr ||
+			_stricmp(gVirtualDrive[3].ImageName, target_path.c_str()) != 0)))
+		{
+			if (staged) unmount_disk_image(AUTO_SEQUENCE_STAGING_DRIVE);
+			gAutoSequenceRequests.push_front(request);
+			gAutoSequenceInFlight = false;
+			return;
+		}
+		if (!already_mounted && !staged)
+		{
+			gAutoSequenceStatus = 4;
+			gAutoSequenceInFlight = false;
+			++gAutoSequenceGeneration;
+			return;
+		}
+		if (staged) CommitStagedDrive3Image();
 		gAutoSequenceCurrentEntry = target;
 		gAutoSequenceStatus = 2;
 		gAutoSequenceInFlight = false;
@@ -1397,6 +1427,7 @@ static void OpenAutoSequenceDialog(HWND owner)
 			}
 		}
 
+		++gAutoSequenceEpoch;
 		gAutoSequenceRequests.clear();
 		gAutoSequenceInFlight = false;
 		gAutoSequenceExtended = false;

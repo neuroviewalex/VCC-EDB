@@ -9,3 +9,5 @@ Portable test: g++ -std=c++14 -Wall -Wextra -Werror tests/edbclock_test.cpp -o e
 Implemented: exact rate constants, turbo isolation, display correction, 64-bit master-tick slice bridge, earliest-event selection, audio rate/debt and bounds corrections, render-lock failure continuity, implicit stack access isolation in both CPU cores, FD502 reset queue cancellation, write-failure detection.
 
 Outstanding: full event scheduler migration, instruction boundary timing, native raster parity, host pacing and audio measurement, transactional stale-request protection, comprehensive WD1793 regression, complete reset qualification, EDB v15 8 MiB runtime. Do not promote without these tests.
+
+Follow-up: restrict exact fast scheduling to the configured EDB profile, maintain draw frame counter, use bounded absolute QPC deadlines with fractional tick carry, reject stale staged AutoSequence requests using a host epoch, and detect short sector writes. Full integration tests remain outstanding.

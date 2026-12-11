@@ -97,7 +97,8 @@ static edbclock::SliceClock edbSliceClock;
 static double ScheduledCycles(double nanoseconds)
 {
 	// EDB preset only: retain the ordinary VCC timing path for stock speeds.
-	return OverClock == edbclock::multiplier
+	return OverClock == edbclock::multiplier && EmuState.OverclockFlag
+		&& EmuState.DoubleSpeedMultiplyer == edbclock::multiplier
 		? edbSliceClock.cycles(nanoseconds)
 		: nanoseconds * CyclesPerLine * OverClock / NanosPerLine;
 }
@@ -298,6 +299,7 @@ float RenderFrame (SystemState *RFState)
 
 	// Only affect frame rate if a debug window is open.
 	RFState->Debugger.Update();
+	++FrameCounter;
 
 	return(CalculateFPS());
 }

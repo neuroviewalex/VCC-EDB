@@ -1180,7 +1180,7 @@ unsigned char WriteBytetoSector (unsigned char Tmp)
 	{
 		RetVal=WriteSector(Side,gVirtualDrive[CurrentDisk].HeadPosition,SectorReg,TransferBuffer,TransferBufferSize);
 		StatusReg=READY;
-		if (( RetVal==0) | (LostDataFlag==1) )
+		if ((RetVal != static_cast<long>(TransferBufferSize)) || (LostDataFlag==1))
 			StatusReg=LOSTDATA;
 		if (gVirtualDrive[CurrentDisk].WriteProtect != 0)
 			StatusReg=WRITEPROTECT | RECNOTFOUND;

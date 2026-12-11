@@ -26,12 +26,17 @@ static _LARGE_INTEGER StartTime,EndTime,OneFrame,CurrentTime,SleepRes,TargetTime
 static _LARGE_INTEGER MasterClock,Now;
 static unsigned char FrameSkip=0;
 static float fMasterClock=0;
+static long long frameTickRemainder=0;
+static long long frameTickPhase=0;
 
 void CalibrateThrottle()
 {
 	timeBeginPeriod(1);	//Needed to get max resolution from the timer normally its 10Ms
 	QueryPerformanceFrequency(&MasterClock);
 	OneFrame.QuadPart = MasterClock.QuadPart / TARGETFRAMERATE;
+	frameTickRemainder = MasterClock.QuadPart % TARGETFRAMERATE;
+	frameTickPhase = 0;
+	TargetTime.QuadPart = 0;
 	OneMs.QuadPart=MasterClock.QuadPart/1000;
 	fMasterClock=(float)MasterClock.QuadPart;
 }
@@ -46,7 +51,16 @@ void StartRender()
 void EndRender(unsigned char Skip)
 {
 	FrameSkip=Skip;
-	TargetTime.QuadPart=( StartTime.QuadPart+(OneFrame.QuadPart*FrameSkip));
+	// Carry QPC division residual instead of losing a fraction each frame.
+	const auto phase = frameTickPhase + frameTickRemainder * FrameSkip;
+	const auto duration = OneFrame.QuadPart * FrameSkip + phase / TARGETFRAMERATE;
+	frameTickPhase = phase % TARGETFRAMERATE;
+	// Keep a bounded absolute deadline across small overruns. Re-anchor after
+	// a pause, large overrun, or unthrottled rendering; never build a backlog.
+	const auto lag = StartTime.QuadPart - TargetTime.QuadPart;
+	const auto anchor = TargetTime.QuadPart != 0 && lag >= 0 && lag < duration
+		? TargetTime.QuadPart : StartTime.QuadPart;
+	TargetTime.QuadPart = anchor + duration;
 	return;
 }
 
