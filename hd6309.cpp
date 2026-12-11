@@ -29,6 +29,9 @@ This file is part of VCC (Virtual Color Computer).
 #include "OpDecoder.h"
 #include "Disassembler.h"
 
+// Implicit CPU stack traffic accesses underlying RAM, not AutoSequence registers.
+static inline unsigned char ReadStack8(unsigned short address) { return MemRead8(address); }
+static inline void WriteStack8(unsigned char data, unsigned short address) { MemWrite8(data, address); }
 #define MemRead8 CpuMemRead8
 #define MemWrite8 CpuMemWrite8
 #define MemWrite16 CpuMemWrite16
@@ -1253,53 +1256,53 @@ void Cmpr()
 
 void Pshsw()
 { //1038 DONE 6309
-	MemWrite8((F_REG),--S_REG);
-	MemWrite8((E_REG),--S_REG);
+	WriteStack8((F_REG),--S_REG);
+	WriteStack8((E_REG),--S_REG);
 	CycleCounter+=6;
 }
 
 void Pulsw()
 {	//1039 6309 Untested wcreate
-	E_REG=MemRead8( S_REG++);
-	F_REG=MemRead8( S_REG++);
+	E_REG=ReadStack8( S_REG++);
+	F_REG=ReadStack8( S_REG++);
 	CycleCounter+=6;
 }
 
 void Pshuw()
 { //103A 6309 Untested
-	MemWrite8((F_REG),--U_REG);
-	MemWrite8((E_REG),--U_REG);
+	WriteStack8((F_REG),--U_REG);
+	WriteStack8((E_REG),--U_REG);
 	CycleCounter+=6;
 }
 
 void Puluw()
 { //103B 6309 Untested
-	E_REG=MemRead8( U_REG++);
-	F_REG=MemRead8( U_REG++);
+	E_REG=ReadStack8( U_REG++);
+	F_REG=ReadStack8( U_REG++);
 	CycleCounter+=6;
 }
 
 void Swi2_I()
 { //103F
 	cc[E]=1;
-	MemWrite8( pc.B.lsb,--S_REG);
-	MemWrite8( pc.B.msb,--S_REG);
-	MemWrite8( u.B.lsb,--S_REG);
-	MemWrite8( u.B.msb,--S_REG);
-	MemWrite8( y.B.lsb,--S_REG);
-	MemWrite8( y.B.msb,--S_REG);
-	MemWrite8( x.B.lsb,--S_REG);
-	MemWrite8( x.B.msb,--S_REG);
-	MemWrite8( dp.B.msb,--S_REG);
+	WriteStack8( pc.B.lsb,--S_REG);
+	WriteStack8( pc.B.msb,--S_REG);
+	WriteStack8( u.B.lsb,--S_REG);
+	WriteStack8( u.B.msb,--S_REG);
+	WriteStack8( y.B.lsb,--S_REG);
+	WriteStack8( y.B.msb,--S_REG);
+	WriteStack8( x.B.lsb,--S_REG);
+	WriteStack8( x.B.msb,--S_REG);
+	WriteStack8( dp.B.msb,--S_REG);
 	if (md[NATIVE6309])
 	{
-		MemWrite8((F_REG),--S_REG);
-		MemWrite8((E_REG),--S_REG);
+		WriteStack8((F_REG),--S_REG);
+		WriteStack8((E_REG),--S_REG);
 		CycleCounter+=2;
 	}
-	MemWrite8(B_REG,--S_REG);
-	MemWrite8(A_REG,--S_REG);
-	MemWrite8(getcc(),--S_REG);
+	WriteStack8(B_REG,--S_REG);
+	WriteStack8(A_REG,--S_REG);
+	WriteStack8(getcc(),--S_REG);
 	PC_REG=MemRead16(VSWI2);
 	CycleCounter+=20;
 }
@@ -2640,24 +2643,24 @@ void Ldmd_M()
 void Swi3_I()
 { //113F
 	cc[E]=1;
-	MemWrite8( pc.B.lsb,--S_REG);
-	MemWrite8( pc.B.msb,--S_REG);
-	MemWrite8( u.B.lsb,--S_REG);
-	MemWrite8( u.B.msb,--S_REG);
-	MemWrite8( y.B.lsb,--S_REG);
-	MemWrite8( y.B.msb,--S_REG);
-	MemWrite8( x.B.lsb,--S_REG);
-	MemWrite8( x.B.msb,--S_REG);
-	MemWrite8( dp.B.msb,--S_REG);
+	WriteStack8( pc.B.lsb,--S_REG);
+	WriteStack8( pc.B.msb,--S_REG);
+	WriteStack8( u.B.lsb,--S_REG);
+	WriteStack8( u.B.msb,--S_REG);
+	WriteStack8( y.B.lsb,--S_REG);
+	WriteStack8( y.B.msb,--S_REG);
+	WriteStack8( x.B.lsb,--S_REG);
+	WriteStack8( x.B.msb,--S_REG);
+	WriteStack8( dp.B.msb,--S_REG);
 	if (md[NATIVE6309])
 	{
-		MemWrite8((F_REG),--S_REG);
-		MemWrite8((E_REG),--S_REG);
+		WriteStack8((F_REG),--S_REG);
+		WriteStack8((E_REG),--S_REG);
 		CycleCounter+=2;
 	}
-	MemWrite8(B_REG,--S_REG);
-	MemWrite8(A_REG,--S_REG);
-	MemWrite8(getcc(),--S_REG);
+	WriteStack8(B_REG,--S_REG);
+	WriteStack8(A_REG,--S_REG);
+	WriteStack8(getcc(),--S_REG);
 	PC_REG=MemRead16(VSWI3);
 	CycleCounter+=20;
 }
@@ -3682,8 +3685,8 @@ void Lbsr_R()
 	*spostword=IMMADDRESS(PC_REG);
 	PC_REG+=2;
 	S_REG--;
-	MemWrite8(pc.B.lsb,S_REG--);
-	MemWrite8(pc.B.msb,S_REG);
+	WriteStack8(pc.B.lsb,S_REG--);
+	WriteStack8(pc.B.msb,S_REG);
 	PC_REG+=*spostword;
 	CycleCounter+=NatEmuCycles97;
 }
@@ -4001,46 +4004,46 @@ void Pshs_M()
 	postbyte=MemRead8(PC_REG++);
 	if (postbyte & 0x80)
 	{
-		MemWrite8( pc.B.lsb,--S_REG);
-		MemWrite8( pc.B.msb,--S_REG);
+		WriteStack8( pc.B.lsb,--S_REG);
+		WriteStack8( pc.B.msb,--S_REG);
 		CycleCounter+=2;
 	}
 	if (postbyte & 0x40)
 	{
-		MemWrite8( u.B.lsb,--S_REG);
-		MemWrite8( u.B.msb,--S_REG);
+		WriteStack8( u.B.lsb,--S_REG);
+		WriteStack8( u.B.msb,--S_REG);
 		CycleCounter+=2;
 	}
 	if (postbyte & 0x20)
 	{
-		MemWrite8( y.B.lsb,--S_REG);
-		MemWrite8( y.B.msb,--S_REG);
+		WriteStack8( y.B.lsb,--S_REG);
+		WriteStack8( y.B.msb,--S_REG);
 		CycleCounter+=2;
 	}
 	if (postbyte & 0x10)
 	{
-		MemWrite8( x.B.lsb,--S_REG);
-		MemWrite8( x.B.msb,--S_REG);
+		WriteStack8( x.B.lsb,--S_REG);
+		WriteStack8( x.B.msb,--S_REG);
 		CycleCounter+=2;
 	}
 	if (postbyte & 0x08)
 	{
-		MemWrite8( dp.B.msb,--S_REG);
+		WriteStack8( dp.B.msb,--S_REG);
 		CycleCounter+=1;
 	}
 	if (postbyte & 0x04)
 	{
-		MemWrite8(B_REG,--S_REG);
+		WriteStack8(B_REG,--S_REG);
 		CycleCounter+=1;
 	}
 	if (postbyte & 0x02)
 	{
-		MemWrite8(A_REG,--S_REG);
+		WriteStack8(A_REG,--S_REG);
 		CycleCounter+=1;
 	}
 	if (postbyte & 0x01)
 	{
-		MemWrite8(getcc(),--S_REG);
+		WriteStack8(getcc(),--S_REG);
 		CycleCounter+=1;
 	}
 
@@ -4052,46 +4055,46 @@ void Puls_M()
 	postbyte=MemRead8(PC_REG++);
 	if (postbyte & 0x01)
 	{
-		setcc(MemRead8(S_REG++));
+		setcc(ReadStack8(S_REG++));
 		CycleCounter+=1;
 	}
 	if (postbyte & 0x02)
 	{
-		A_REG=MemRead8(S_REG++);
+		A_REG=ReadStack8(S_REG++);
 		CycleCounter+=1;
 	}
 	if (postbyte & 0x04)
 	{
-		B_REG=MemRead8(S_REG++);
+		B_REG=ReadStack8(S_REG++);
 		CycleCounter+=1;
 	}
 	if (postbyte & 0x08)
 	{
-		dp.B.msb=MemRead8(S_REG++);
+		dp.B.msb=ReadStack8(S_REG++);
 		CycleCounter+=1;
 	}
 	if (postbyte & 0x10)
 	{
-		x.B.msb=MemRead8( S_REG++);
-		x.B.lsb=MemRead8( S_REG++);
+		x.B.msb=ReadStack8( S_REG++);
+		x.B.lsb=ReadStack8( S_REG++);
 		CycleCounter+=2;
 	}
 	if (postbyte & 0x20)
 	{
-		y.B.msb=MemRead8( S_REG++);
-		y.B.lsb=MemRead8( S_REG++);
+		y.B.msb=ReadStack8( S_REG++);
+		y.B.lsb=ReadStack8( S_REG++);
 		CycleCounter+=2;
 	}
 	if (postbyte & 0x40)
 	{
-		u.B.msb=MemRead8( S_REG++);
-		u.B.lsb=MemRead8( S_REG++);
+		u.B.msb=ReadStack8( S_REG++);
+		u.B.lsb=ReadStack8( S_REG++);
 		CycleCounter+=2;
 	}
 	if (postbyte & 0x80)
 	{
-		pc.B.msb=MemRead8( S_REG++);
-		pc.B.lsb=MemRead8( S_REG++);
+		pc.B.msb=ReadStack8( S_REG++);
+		pc.B.lsb=ReadStack8( S_REG++);
 		CycleCounter+=2;
 	}
 	CycleCounter+=NatEmuCycles54;
@@ -4102,46 +4105,46 @@ void Pshu_M()
 	postbyte=MemRead8(PC_REG++);
 	if (postbyte & 0x80)
 	{
-		MemWrite8( pc.B.lsb,--U_REG);
-		MemWrite8( pc.B.msb,--U_REG);
+		WriteStack8( pc.B.lsb,--U_REG);
+		WriteStack8( pc.B.msb,--U_REG);
 		CycleCounter+=2;
 	}
 	if (postbyte & 0x40)
 	{
-		MemWrite8( s.B.lsb,--U_REG);
-		MemWrite8( s.B.msb,--U_REG);
+		WriteStack8( s.B.lsb,--U_REG);
+		WriteStack8( s.B.msb,--U_REG);
 		CycleCounter+=2;
 	}
 	if (postbyte & 0x20)
 	{
-		MemWrite8( y.B.lsb,--U_REG);
-		MemWrite8( y.B.msb,--U_REG);
+		WriteStack8( y.B.lsb,--U_REG);
+		WriteStack8( y.B.msb,--U_REG);
 		CycleCounter+=2;
 	}
 	if (postbyte & 0x10)
 	{
-		MemWrite8( x.B.lsb,--U_REG);
-		MemWrite8( x.B.msb,--U_REG);
+		WriteStack8( x.B.lsb,--U_REG);
+		WriteStack8( x.B.msb,--U_REG);
 		CycleCounter+=2;
 	}
 	if (postbyte & 0x08)
 	{
-		MemWrite8( dp.B.msb,--U_REG);
+		WriteStack8( dp.B.msb,--U_REG);
 		CycleCounter+=1;
 	}
 	if (postbyte & 0x04)
 	{
-		MemWrite8(B_REG,--U_REG);
+		WriteStack8(B_REG,--U_REG);
 		CycleCounter+=1;
 	}
 	if (postbyte & 0x02)
 	{
-		MemWrite8(A_REG,--U_REG);
+		WriteStack8(A_REG,--U_REG);
 		CycleCounter+=1;
 	}
 	if (postbyte & 0x01)
 	{
-		MemWrite8(getcc(),--U_REG);
+		WriteStack8(getcc(),--U_REG);
 		CycleCounter+=1;
 	}
 	CycleCounter+=NatEmuCycles54;
@@ -4152,46 +4155,46 @@ void Pulu_M()
 	postbyte=MemRead8(PC_REG++);
 	if (postbyte & 0x01)
 	{
-		setcc(MemRead8(U_REG++));
+		setcc(ReadStack8(U_REG++));
 		CycleCounter+=1;
 	}
 	if (postbyte & 0x02)
 	{
-		A_REG=MemRead8(U_REG++);
+		A_REG=ReadStack8(U_REG++);
 		CycleCounter+=1;
 	}
 	if (postbyte & 0x04)
 	{
-		B_REG=MemRead8(U_REG++);
+		B_REG=ReadStack8(U_REG++);
 		CycleCounter+=1;
 	}
 	if (postbyte & 0x08)
 	{
-		dp.B.msb=MemRead8(U_REG++);
+		dp.B.msb=ReadStack8(U_REG++);
 		CycleCounter+=1;
 	}
 	if (postbyte & 0x10)
 	{
-		x.B.msb=MemRead8( U_REG++);
-		x.B.lsb=MemRead8( U_REG++);
+		x.B.msb=ReadStack8( U_REG++);
+		x.B.lsb=ReadStack8( U_REG++);
 		CycleCounter+=2;
 	}
 	if (postbyte & 0x20)
 	{
-		y.B.msb=MemRead8( U_REG++);
-		y.B.lsb=MemRead8( U_REG++);
+		y.B.msb=ReadStack8( U_REG++);
+		y.B.lsb=ReadStack8( U_REG++);
 		CycleCounter+=2;
 	}
 	if (postbyte & 0x40)
 	{
-		s.B.msb=MemRead8( U_REG++);
-		s.B.lsb=MemRead8( U_REG++);
+		s.B.msb=ReadStack8( U_REG++);
+		s.B.lsb=ReadStack8( U_REG++);
 		CycleCounter+=2;
 	}
 	if (postbyte & 0x80)
 	{
-		pc.B.msb=MemRead8( U_REG++);
-		pc.B.lsb=MemRead8( U_REG++);
+		pc.B.msb=ReadStack8( U_REG++);
+		pc.B.lsb=ReadStack8( U_REG++);
 		CycleCounter+=2;
 	}
 	CycleCounter+=NatEmuCycles54;
@@ -4199,8 +4202,8 @@ void Pulu_M()
 
 void Rts_I()
 { //39
-	pc.B.msb=MemRead8(S_REG++);
-	pc.B.lsb=MemRead8(S_REG++);
+	pc.B.msb=ReadStack8(S_REG++);
+	pc.B.lsb=ReadStack8(S_REG++);
 	CycleCounter+=NatEmuCycles51;
 }
 
@@ -4212,29 +4215,29 @@ void Abx_I()
 
 void Rti_I()
 { //3B
-	setcc(MemRead8(S_REG++));
+	setcc(ReadStack8(S_REG++));
 	CycleCounter+=6;
 	if (cc[E])
 	{
-		A_REG=MemRead8(S_REG++);
-		B_REG=MemRead8(S_REG++);
+		A_REG=ReadStack8(S_REG++);
+		B_REG=ReadStack8(S_REG++);
 		if (md[NATIVE6309])
 		{
-			(E_REG)=MemRead8(S_REG++);
-			(F_REG)=MemRead8(S_REG++);
+			(E_REG)=ReadStack8(S_REG++);
+			(F_REG)=ReadStack8(S_REG++);
 			CycleCounter+=2;
 		}
-		dp.B.msb=MemRead8(S_REG++);
-		x.B.msb=MemRead8(S_REG++);
-		x.B.lsb=MemRead8(S_REG++);
-		y.B.msb=MemRead8(S_REG++);
-		y.B.lsb=MemRead8(S_REG++);
-		u.B.msb=MemRead8(S_REG++);
-		u.B.lsb=MemRead8(S_REG++);
+		dp.B.msb=ReadStack8(S_REG++);
+		x.B.msb=ReadStack8(S_REG++);
+		x.B.lsb=ReadStack8(S_REG++);
+		y.B.msb=ReadStack8(S_REG++);
+		y.B.lsb=ReadStack8(S_REG++);
+		u.B.msb=ReadStack8(S_REG++);
+		u.B.lsb=ReadStack8(S_REG++);
 		CycleCounter+=9;
 	}
-	pc.B.msb=MemRead8(S_REG++);
-	pc.B.lsb=MemRead8(S_REG++);
+	pc.B.msb=ReadStack8(S_REG++);
+	pc.B.lsb=ReadStack8(S_REG++);
 }
 
 void Cwai_I()
@@ -4263,24 +4266,24 @@ void Reset() // 3E
 void Swi1_I()
 { //3F
 	cc[E]=1;
-	MemWrite8( pc.B.lsb,--S_REG);
-	MemWrite8( pc.B.msb,--S_REG);
-	MemWrite8( u.B.lsb,--S_REG);
-	MemWrite8( u.B.msb,--S_REG);
-	MemWrite8( y.B.lsb,--S_REG);
-	MemWrite8( y.B.msb,--S_REG);
-	MemWrite8( x.B.lsb,--S_REG);
-	MemWrite8( x.B.msb,--S_REG);
-	MemWrite8( dp.B.msb,--S_REG);
+	WriteStack8( pc.B.lsb,--S_REG);
+	WriteStack8( pc.B.msb,--S_REG);
+	WriteStack8( u.B.lsb,--S_REG);
+	WriteStack8( u.B.msb,--S_REG);
+	WriteStack8( y.B.lsb,--S_REG);
+	WriteStack8( y.B.msb,--S_REG);
+	WriteStack8( x.B.lsb,--S_REG);
+	WriteStack8( x.B.msb,--S_REG);
+	WriteStack8( dp.B.msb,--S_REG);
 	if (md[NATIVE6309])
 	{
-		MemWrite8((F_REG),--S_REG);
-		MemWrite8((E_REG),--S_REG);
+		WriteStack8((F_REG),--S_REG);
+		WriteStack8((E_REG),--S_REG);
 		CycleCounter+=2;
 	}
-	MemWrite8(B_REG,--S_REG);
-	MemWrite8(A_REG,--S_REG);
-	MemWrite8(getcc(),--S_REG);
+	WriteStack8(B_REG,--S_REG);
+	WriteStack8(A_REG,--S_REG);
+	WriteStack8(getcc(),--S_REG);
 	PC_REG=MemRead16(VSWI);
 	CycleCounter+=19;
 	cc[I]=1;
@@ -5021,8 +5024,8 @@ void Bsr_R()
 { //8D
 	*spostbyte=MemRead8(PC_REG++);
 	S_REG--;
-	MemWrite8(pc.B.lsb,S_REG--);
-	MemWrite8(pc.B.msb,S_REG);
+	WriteStack8(pc.B.lsb,S_REG--);
+	WriteStack8(pc.B.msb,S_REG);
 	PC_REG+=*spostbyte;
 	CycleCounter+=NatEmuCycles76;
 }
@@ -5179,8 +5182,8 @@ void Jsr_D()
 { //9D
 	temp16 = DPADDRESS(PC_REG++);
 	S_REG--;
-	MemWrite8(pc.B.lsb,S_REG--);
-	MemWrite8(pc.B.msb,S_REG);
+	WriteStack8(pc.B.lsb,S_REG--);
+	WriteStack8(pc.B.msb,S_REG);
 	PC_REG=temp16;
 	CycleCounter+=NatEmuCycles76;
 }
@@ -5345,8 +5348,8 @@ void Jsr_X()
 { //AD
 	temp16=INDADDRESS(PC_REG++);
 	S_REG--;
-	MemWrite8(pc.B.lsb,S_REG--);
-	MemWrite8(pc.B.msb,S_REG);
+	WriteStack8(pc.B.lsb,S_REG--);
+	WriteStack8(pc.B.msb,S_REG);
 	PC_REG=temp16;
 	CycleCounter+=NatEmuCycles76;
 }
@@ -5526,8 +5529,8 @@ void Bsr_E()
 	postword=IMMADDRESS(PC_REG);
 	PC_REG+=2;
 	S_REG--;
-	MemWrite8(pc.B.lsb,S_REG--);
-	MemWrite8(pc.B.msb,S_REG);
+	WriteStack8(pc.B.lsb,S_REG--);
+	WriteStack8(pc.B.msb,S_REG);
 	PC_REG=postword;
 	CycleCounter+=NatEmuCycles87;
 }
@@ -7126,9 +7129,9 @@ void cpu_firq()
 	{
 		case 0:
 			cc[E] = 0; // Turn E flag off
-			MemWrite8(pc.B.lsb, --S_REG);
-			MemWrite8(pc.B.msb, --S_REG);
-			MemWrite8(getcc(), --S_REG);
+			WriteStack8(pc.B.lsb, --S_REG);
+			WriteStack8(pc.B.msb, --S_REG);
+			WriteStack8(getcc(), --S_REG);
 			cc[I] = 1;
 			cc[F] = 1;
 			PC_REG = MemRead16(VFIRQ);
@@ -7136,23 +7139,23 @@ void cpu_firq()
 
 		case 1:		//6309
 			cc[E] = 1;
-			MemWrite8(pc.B.lsb, --S_REG);
-			MemWrite8(pc.B.msb, --S_REG);
-			MemWrite8(u.B.lsb, --S_REG);
-			MemWrite8(u.B.msb, --S_REG);
-			MemWrite8(y.B.lsb, --S_REG);
-			MemWrite8(y.B.msb, --S_REG);
-			MemWrite8(x.B.lsb, --S_REG);
-			MemWrite8(x.B.msb, --S_REG);
-			MemWrite8(dp.B.msb, --S_REG);
+			WriteStack8(pc.B.lsb, --S_REG);
+			WriteStack8(pc.B.msb, --S_REG);
+			WriteStack8(u.B.lsb, --S_REG);
+			WriteStack8(u.B.msb, --S_REG);
+			WriteStack8(y.B.lsb, --S_REG);
+			WriteStack8(y.B.msb, --S_REG);
+			WriteStack8(x.B.lsb, --S_REG);
+			WriteStack8(x.B.msb, --S_REG);
+			WriteStack8(dp.B.msb, --S_REG);
 			if (md[NATIVE6309])
 			{
-				MemWrite8((F_REG), --S_REG);
-				MemWrite8((E_REG), --S_REG);
+				WriteStack8((F_REG), --S_REG);
+				WriteStack8((E_REG), --S_REG);
 			}
-			MemWrite8(B_REG, --S_REG);
-			MemWrite8(A_REG, --S_REG);
-			MemWrite8(getcc(), --S_REG);
+			WriteStack8(B_REG, --S_REG);
+			WriteStack8(A_REG, --S_REG);
+			WriteStack8(getcc(), --S_REG);
 			cc[I] = 1;
 			cc[F] = 1;
 			PC_REG = MemRead16(VFIRQ);
@@ -7169,23 +7172,23 @@ void cpu_irq()
 		EmuState.Debugger.TraceCaptureInterruptServicing(INT_IRQ, CycleCounter, HD6309GetState());
 
 	cc[E] = 1;
-	MemWrite8(pc.B.lsb, --S_REG);
-	MemWrite8(pc.B.msb, --S_REG);
-	MemWrite8(u.B.lsb, --S_REG);
-	MemWrite8(u.B.msb, --S_REG);
-	MemWrite8(y.B.lsb, --S_REG);
-	MemWrite8(y.B.msb, --S_REG);
-	MemWrite8(x.B.lsb, --S_REG);
-	MemWrite8(x.B.msb, --S_REG);
-	MemWrite8(dp.B.msb, --S_REG);
+	WriteStack8(pc.B.lsb, --S_REG);
+	WriteStack8(pc.B.msb, --S_REG);
+	WriteStack8(u.B.lsb, --S_REG);
+	WriteStack8(u.B.msb, --S_REG);
+	WriteStack8(y.B.lsb, --S_REG);
+	WriteStack8(y.B.msb, --S_REG);
+	WriteStack8(x.B.lsb, --S_REG);
+	WriteStack8(x.B.msb, --S_REG);
+	WriteStack8(dp.B.msb, --S_REG);
 	if (md[NATIVE6309])
 	{
-		MemWrite8((F_REG), --S_REG);
-		MemWrite8((E_REG), --S_REG);
+		WriteStack8((F_REG), --S_REG);
+		WriteStack8((E_REG), --S_REG);
 	}
-	MemWrite8(B_REG, --S_REG);
-	MemWrite8(A_REG, --S_REG);
-	MemWrite8(getcc(), --S_REG);
+	WriteStack8(B_REG, --S_REG);
+	WriteStack8(A_REG, --S_REG);
+	WriteStack8(getcc(), --S_REG);
 	PC_REG = MemRead16(VIRQ);
 	cc[I] = 1;
 
@@ -7199,23 +7202,23 @@ void cpu_nmi()
 		EmuState.Debugger.TraceCaptureInterruptServicing(INT_NMI, CycleCounter, HD6309GetState());
 
 	cc[E] = 1;
-	MemWrite8(pc.B.lsb, --S_REG);
-	MemWrite8(pc.B.msb, --S_REG);
-	MemWrite8(u.B.lsb, --S_REG);
-	MemWrite8(u.B.msb, --S_REG);
-	MemWrite8(y.B.lsb, --S_REG);
-	MemWrite8(y.B.msb, --S_REG);
-	MemWrite8(x.B.lsb, --S_REG);
-	MemWrite8(x.B.msb, --S_REG);
-	MemWrite8(dp.B.msb, --S_REG);
+	WriteStack8(pc.B.lsb, --S_REG);
+	WriteStack8(pc.B.msb, --S_REG);
+	WriteStack8(u.B.lsb, --S_REG);
+	WriteStack8(u.B.msb, --S_REG);
+	WriteStack8(y.B.lsb, --S_REG);
+	WriteStack8(y.B.msb, --S_REG);
+	WriteStack8(x.B.lsb, --S_REG);
+	WriteStack8(x.B.msb, --S_REG);
+	WriteStack8(dp.B.msb, --S_REG);
 	if (md[NATIVE6309])
 	{
-		MemWrite8((F_REG), --S_REG);
-		MemWrite8((E_REG), --S_REG);
+		WriteStack8((F_REG), --S_REG);
+		WriteStack8((E_REG), --S_REG);
 	}
-	MemWrite8(B_REG, --S_REG);
-	MemWrite8(A_REG, --S_REG);
-	MemWrite8(getcc(), --S_REG);
+	WriteStack8(B_REG, --S_REG);
+	WriteStack8(A_REG, --S_REG);
+	WriteStack8(getcc(), --S_REG);
 	cc[I] = 1;
 	cc[F] = 1;
 	PC_REG = MemRead16(VNMI);
@@ -7558,24 +7561,24 @@ void DivbyZero()
 void ErrorVector()
 {
 	cc[E]=1;
-	MemWrite8( pc.B.lsb,--S_REG);
-	MemWrite8( pc.B.msb,--S_REG);
-	MemWrite8( u.B.lsb,--S_REG);
-	MemWrite8( u.B.msb,--S_REG);
-	MemWrite8( y.B.lsb,--S_REG);
-	MemWrite8( y.B.msb,--S_REG);
-	MemWrite8( x.B.lsb,--S_REG);
-	MemWrite8( x.B.msb,--S_REG);
-	MemWrite8( dp.B.msb,--S_REG);
+	WriteStack8( pc.B.lsb,--S_REG);
+	WriteStack8( pc.B.msb,--S_REG);
+	WriteStack8( u.B.lsb,--S_REG);
+	WriteStack8( u.B.msb,--S_REG);
+	WriteStack8( y.B.lsb,--S_REG);
+	WriteStack8( y.B.msb,--S_REG);
+	WriteStack8( x.B.lsb,--S_REG);
+	WriteStack8( x.B.msb,--S_REG);
+	WriteStack8( dp.B.msb,--S_REG);
 	if (md[NATIVE6309])
 	{
-		MemWrite8((F_REG),--S_REG);
-		MemWrite8((E_REG),--S_REG);
+		WriteStack8((F_REG),--S_REG);
+		WriteStack8((E_REG),--S_REG);
 		CycleCounter+=2;
 	}
-	MemWrite8(B_REG,--S_REG);
-	MemWrite8(A_REG,--S_REG);
-	MemWrite8(getcc(),--S_REG);
+	WriteStack8(B_REG,--S_REG);
+	WriteStack8(A_REG,--S_REG);
+	WriteStack8(getcc(),--S_REG);
 	PC_REG=MemRead16(VTRAP);
 	CycleCounter+=(12 + NatEmuCycles54);	//One for each byte +overhead? Guessing from PSHS
 	return;

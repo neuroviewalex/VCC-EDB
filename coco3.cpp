@@ -21,6 +21,7 @@ This file is part of VCC (Virtual Color Computer).
 #include "ddraw.h"
 #include <math.h>
 #include "defines.h"
+#include "edbclock.h"
 #include "BuildConfig.h"
 #include "tcc1014graphics.h"
 #include "tcc1014registers.h"
@@ -92,6 +93,14 @@ double NanosToInterrupt=0;
 static int IntEnable=0;
 static int SndEnable=1;
 static int OverClock=1;
+static edbclock::SliceClock edbSliceClock;
+static double ScheduledCycles(double nanoseconds)
+{
+	// EDB preset only: retain the ordinary VCC timing path for stock speeds.
+	return OverClock == edbclock::multiplier
+		? edbSliceClock.cycles(nanoseconds)
+		: nanoseconds * CyclesPerLine * OverClock / NanosPerLine;
+}
 static unsigned char SoundOutputMode=0;	//Default to Speaker 1= Cassette
 static double emulatedCycles;
 double TimeToHSYNCLow = 0;
@@ -155,7 +164,8 @@ void UpdateAudio()
 #endif // USE_DEBUG_AUDIOTAPE
 
 	// keep audio system full by tiny expansion of sound
-	if (AudioFreeBlockCount > 1 && (AudioIndex & 63) == 1)
+	if (AudioFreeBlockCount > 1 && AudioIndex < sizeof(AudioBuffer)/sizeof(*AudioBuffer)
+		&& (AudioIndex & 63) == 1)
 	{
 		unsigned int last = AudioBuffer[AudioIndex - 1];
 		AudioBuffer[AudioIndex++] = last;
@@ -230,18 +240,17 @@ float RenderFrame (SystemState *RFState)
 		HLINE();
 	}
 
-	if (!(FrameCounter % RFState->FrameSkip))
-	{
-		if (LockScreen())
-			return 0;
-	}
+	// A failed host surface lock must not skip guest CPU/raster/audio time.
+	bool drawFrame = !(FrameCounter % RFState->FrameSkip);
+	if (drawFrame && LockScreen())
+		drawFrame = false;
 
 	// Visible Top Border begins here. (Remove 4 lines for centering)
 	RFState->Debugger.TraceCaptureScreenEvent(VCC::TraceEvent::ScreenTopBorder, 0);
 	for (RFState->LineCounter = 0; RFState->LineCounter < TopBoarder; RFState->LineCounter++)
 	{
 		HLINE();
-		if (!(FrameCounter % RFState->FrameSkip))
+		if (drawFrame)
 			DrawTopBoarder[RFState->BitDepth](RFState);
 	}
 
@@ -250,7 +259,7 @@ float RenderFrame (SystemState *RFState)
 	for (RFState->LineCounter = 0; RFState->LineCounter < LinesperScreen; RFState->LineCounter++)		
 	{
 		HLINE();
-		if (!(FrameCounter % RFState->FrameSkip))
+		if (drawFrame)
 			UpdateScreen[RFState->BitDepth](RFState);
 	}
 
@@ -259,11 +268,11 @@ float RenderFrame (SystemState *RFState)
 	for (RFState->LineCounter=0;RFState->LineCounter < BottomBoarder;RFState->LineCounter++)
 	{
 		HLINE();
-		if (!(FrameCounter % RFState->FrameSkip))
+		if (drawFrame)
 			DrawBottomBoarder[RFState->BitDepth](RFState);
 	}
 
-	if (!(FrameCounter % RFState->FrameSkip))
+	if (drawFrame)
 	{
 		DrawBottomBoarder[RFState->BitDepth](RFState);
 		UnlockScreen(RFState);
@@ -425,10 +434,17 @@ _inline void CPUCycle(double NanosToRun)
 			StateSwitch = 1;
 		if ((NanosToSoundSample <= NanosThisLine) & SndEnable)//Does it need to collect an Audio sample
 			StateSwitch += 2;
+		// Dispatch only the earliest event, then recompute deadlines.
+		// Do not jump past repeated audio or timer events in a single slice.
+		if (StateSwitch == 3)
+		{
+			if (NanosToInterrupt < NanosToSoundSample) StateSwitch = 1;
+			else if (NanosToSoundSample < NanosToInterrupt) StateSwitch = 2;
+		}
 		switch (StateSwitch)
 		{
 		case 0:		//No interupts this line
-			CyclesThisLine = CycleDrift + (NanosThisLine * CyclesPerLine * OverClock / NanosPerLine);
+			CyclesThisLine = CycleDrift + ScheduledCycles(NanosThisLine);
 			if (CyclesThisLine >= 1)	//Avoid un-needed CPU engine calls
 				CycleDrift = CPUExec((int)floor(CyclesThisLine)) + (CyclesThisLine - floor(CyclesThisLine));
 			else
@@ -443,7 +459,7 @@ _inline void CPUCycle(double NanosToRun)
 
 		case 1:		//Only Interupting
 			NanosThisLine -= NanosToInterrupt;
-			CyclesThisLine = CycleDrift + (NanosToInterrupt * CyclesPerLine * OverClock / NanosPerLine);
+			CyclesThisLine = CycleDrift + ScheduledCycles(NanosToInterrupt);
 			if (CyclesThisLine >= 1)
 				CycleDrift = CPUExec((int)floor(CyclesThisLine)) + (CyclesThisLine - floor(CyclesThisLine));
 			else
@@ -458,7 +474,7 @@ _inline void CPUCycle(double NanosToRun)
 
 		case 2:		//Only Sampling
 			NanosThisLine -= NanosToSoundSample;
-			CyclesThisLine = CycleDrift + (NanosToSoundSample * CyclesPerLine * OverClock / NanosPerLine);
+			CyclesThisLine = CycleDrift + ScheduledCycles(NanosToSoundSample);
 			if (CyclesThisLine >= 1)
 				CycleDrift = CPUExec((int)floor(CyclesThisLine)) + (CyclesThisLine - floor(CyclesThisLine));
 			else
@@ -471,69 +487,11 @@ _inline void CPUCycle(double NanosToRun)
 			NanosToSoundSample = SoundInterupt;
 			break;
 
-		case 3:		//Interupting and Sampling
-			if (NanosToSoundSample < NanosToInterrupt)
-			{
-				NanosThisLine -= NanosToSoundSample;
-				CyclesThisLine = CycleDrift + (NanosToSoundSample * CyclesPerLine * OverClock / NanosPerLine);
-				if (CyclesThisLine >= 1)
-					CycleDrift = CPUExec((int)floor(CyclesThisLine)) + (CyclesThisLine - floor(CyclesThisLine));
-				else
-					CycleDrift = CyclesThisLine;
-				EmuState.Debugger.TraceEmulatorCycle(VCC::TraceEvent::EmulatorCycle, 3, NanosThisLine, NanosToInterrupt, NanosToSoundSample, CyclesThisLine, CycleDrift);
-				emulationCycles += CyclesThisLine;
-				emulationDrift += CycleDrift;
-				AudioEvent();
-				NanosToInterrupt -= NanosToSoundSample;
-				NanosToSoundSample = SoundInterupt;
-				NanosThisLine -= NanosToInterrupt;
-
-				CyclesThisLine = CycleDrift + (NanosToInterrupt * CyclesPerLine * OverClock / NanosPerLine);
-				if (CyclesThisLine >= 1)
-					CycleDrift = CPUExec((int)floor(CyclesThisLine)) + (CyclesThisLine - floor(CyclesThisLine));
-				else
-					CycleDrift = CyclesThisLine;
-				EmuState.Debugger.TraceEmulatorCycle(VCC::TraceEvent::EmulatorCycle, 4, NanosThisLine, NanosToInterrupt, NanosToSoundSample, CyclesThisLine, CycleDrift);
-				emulationCycles += CyclesThisLine;
-				emulationDrift += CycleDrift;
-				GimeAssertTimerInterupt();
-				NanosToSoundSample -= NanosToInterrupt;
-				NanosToInterrupt = MasterTickCounter;
-				break;
-			}
-
-			if (NanosToSoundSample > NanosToInterrupt)
-			{
-				NanosThisLine -= NanosToInterrupt;
-				CyclesThisLine = CycleDrift + (NanosToInterrupt * CyclesPerLine * OverClock / NanosPerLine);
-				if (CyclesThisLine >= 1)
-					CycleDrift = CPUExec((int)floor(CyclesThisLine)) + (CyclesThisLine - floor(CyclesThisLine));
-				else
-					CycleDrift = CyclesThisLine;
-				EmuState.Debugger.TraceEmulatorCycle(VCC::TraceEvent::EmulatorCycle, 5, NanosThisLine, NanosToInterrupt, NanosToSoundSample, CyclesThisLine, CycleDrift);
-				emulationCycles += CyclesThisLine;
-				emulationDrift += CycleDrift;
-				GimeAssertTimerInterupt();
-				NanosToSoundSample -= NanosToInterrupt;
-				NanosToInterrupt = MasterTickCounter;
-				NanosThisLine -= NanosToSoundSample;
-				CyclesThisLine = CycleDrift + (NanosToSoundSample * CyclesPerLine * OverClock / NanosPerLine);
-				if (CyclesThisLine >= 1)
-					CycleDrift = CPUExec((int)floor(CyclesThisLine)) + (CyclesThisLine - floor(CyclesThisLine));
-				else
-					CycleDrift = CyclesThisLine;
-				EmuState.Debugger.TraceEmulatorCycle(VCC::TraceEvent::EmulatorCycle, 6, NanosThisLine, NanosToInterrupt, NanosToSoundSample, CyclesThisLine, CycleDrift);
-				emulationCycles += CyclesThisLine;
-				emulationDrift += CycleDrift;
-				AudioEvent();
-				NanosToInterrupt -= NanosToSoundSample;
-				NanosToSoundSample = SoundInterupt;
-				break;
-			}
+		case 3:		// Simultaneous timer and audio deadlines
 			//They are the same (rare)
 			NanosThisLine -= NanosToInterrupt;
-			CyclesThisLine = CycleDrift + (NanosToSoundSample * CyclesPerLine * OverClock / NanosPerLine);
-			if (CyclesThisLine > 1)
+			CyclesThisLine = CycleDrift + ScheduledCycles(NanosToSoundSample);
+			if (CyclesThisLine >= 1)
 				CycleDrift = CPUExec((int)floor(CyclesThisLine)) + (CyclesThisLine - floor(CyclesThisLine));
 			else
 				CycleDrift = CyclesThisLine;
@@ -594,6 +552,8 @@ void MiscReset()
 	MasterTickCounter=0;
 	UnxlatedTickCounter=0;
 	OldMaster=0;
+	NanosToInterrupt=0;
+	edbSliceClock.reset();
 //*************************
 	SoundInterupt=0;//PICOSECOND/44100;
 	NanosToSoundSample=SoundInterupt;
@@ -604,6 +564,8 @@ void MiscReset()
 	IntEnable=0;
 	AudioIndex=0;
 	ResetAudio();
+	// ResetAudio initializes the tape rate; restore the active output rate.
+	SetAudioRate(SoundOutputMode == 0 ? AUDIO_RATE : GetTapeRate());
 	return;
 }
 
@@ -612,7 +574,7 @@ unsigned int SetAudioRate (unsigned int Rate)
 
 	SndEnable=1;
 	SoundInterupt=0;
-	CycleDrift=0;
+	// Changing audio rate must not discard CPU instruction debt.
 
 	if (Rate==0)
 		SndEnable=0;
@@ -629,7 +591,9 @@ unsigned int SetAudioRate (unsigned int Rate)
 void AudioOut()
 {
 
-	AudioBuffer[AudioIndex++]=GetDACSample();
+	const auto sample = GetDACSample();
+	if (AudioIndex < sizeof(AudioBuffer)/sizeof(*AudioBuffer))
+		AudioBuffer[AudioIndex++] = sample;
 	return;
 }
 
@@ -682,7 +646,9 @@ void CassIn()
 
 	if (TapeFastLoad)
 	{
-		AudioBuffer[AudioIndex++] = GetMuxState() == PIA_MUX_CASSETTE ? monoToStereo(CAS_SILENCE) : GetDACSample();
+		const auto sample = GetMuxState() == PIA_MUX_CASSETTE ? monoToStereo(CAS_SILENCE) : GetDACSample();
+		if (AudioIndex < sizeof(AudioBuffer)/sizeof(*AudioBuffer))
+			AudioBuffer[AudioIndex++] = sample;
 	}
 	else
 	{
@@ -712,7 +678,8 @@ void CassIn()
 
 		while (NanosToAudioSample > 0)
 		{
-			AudioBuffer[AudioIndex++] = sample;
+			if (AudioIndex < sizeof(AudioBuffer)/sizeof(*AudioBuffer))
+				AudioBuffer[AudioIndex++] = sample;
 			NanosToAudioSample -= NANOSECOND / AUDIO_RATE;
 		}
 		NanosToAudioSample += SoundInterupt;
@@ -734,7 +701,7 @@ void SetSndOutMode(unsigned char Mode)  //0 = Speaker 1= Cassette Out 2=Cassette
 			FlushCassetteBuffer(CassBuffer,&CassIndex);
 
 		AudioEvent=AudioOut;
-		SetAudioRate(SoundRate);
+		SetAudioRate(AUDIO_RATE);
 		break;
 
 	case 1:

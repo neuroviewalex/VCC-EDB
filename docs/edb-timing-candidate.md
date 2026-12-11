@@ -1,0 +1,11 @@
+# EDB timing harmonization — initial development candidate
+
+Base: 09bd55f98c92c81a55174edefaa96378cd4980c8. Reference: Brian Holman's VCC Plus 3.9.0 build 82, https://git.virtualcoco.org/VCCPlus/VCCPlusOSS. Credit Brian for the NTSC-derived exact EDB clock, 8960 subdivision design, and stack-access isolation reference.
+
+This is not a release or a qualified baseline. Retains Windows 60 Hz / 262-line cadence and legacy ordinary-speed scheduler; exact 125284075 Hz is the fast EDB cycle-budget target. The integer slice bridge is not a full master-clock event scheduler. Host performance, instruction-boundary clock changes, GIME parity, PCM continuity, disk transactions and 8 MiB EDB runtime are unqualified. No ROM or disk images changed.
+
+Portable test: g++ -std=c++14 -Wall -Wextra -Werror tests/edbclock_test.cpp -o edbclock_test && ./edbclock_test
+
+Implemented: exact rate constants, turbo isolation, display correction, 64-bit master-tick slice bridge, earliest-event selection, audio rate/debt and bounds corrections, render-lock failure continuity, implicit stack access isolation in both CPU cores, FD502 reset queue cancellation, write-failure detection.
+
+Outstanding: full event scheduler migration, instruction boundary timing, native raster parity, host pacing and audio measurement, transactional stale-request protection, comprehensive WD1793 regression, complete reset qualification, EDB v15 8 MiB runtime. Do not promote without these tests.

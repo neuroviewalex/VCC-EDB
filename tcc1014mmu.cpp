@@ -361,9 +361,9 @@ void MemWrite16(unsigned short data,unsigned short addr)
 	return;
 }
 
-// CPU-only register reads/writes keep the PAK virtual-register ABI out of
-// debugger and host-side memory access. Watched writes are consumed by the
-// cartridge and do not overwrite the underlying EDB memory image.
+// CPU-only register access keeps the PAK virtual-register ABI out of
+// debugger, implicit stack and host-side memory access. Watched stores
+// notify the cartridge and still perform the underlying MMU write.
 unsigned char CpuMemRead8(unsigned short address)
 {
 	unsigned char value = 0;

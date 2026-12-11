@@ -45,6 +45,7 @@
 #include <vcc/util/FileOps.h>
 #include <vcc/util/DialogOps.h>
 #include "defines.h"
+#include "edbclock.h"
 #include "resource.h"
 #include "joystickinput.h"
 #include "Vcc.h"
@@ -813,13 +814,11 @@ unsigned char SetCPUMultiplyer(unsigned char Multiplyer)
 
 void SetupClock()
 {
-	int mult = (EmuState.OverclockFlag) ? EmuState.DoubleSpeedMultiplyer : 2;
-	SetClockSpeed(1);
-	if (EmuState.DoubleSpeedFlag)
-		SetClockSpeed( mult * EmuState.TurboSpeedFlag);
-	EmuState.CPUCurrentSpeed = .894;
-	if (EmuState.DoubleSpeedFlag)
-		EmuState.CPUCurrentSpeed*=(mult*EmuState.TurboSpeedFlag);
+	const auto mult = edbclock::effective_multiplier(
+		EmuState.DoubleSpeedFlag != 0, EmuState.OverclockFlag != 0,
+		EmuState.DoubleSpeedMultiplyer, EmuState.TurboSpeedFlag);
+	SetClockSpeed(mult);
+	EmuState.CPUCurrentSpeed = edbclock::slow_mhz * mult;
 	return;
 }
 
@@ -888,8 +887,8 @@ void SoftReset()
 	MmuReset();
 	LoadRom();
 	ResetBus();
-	SetCPUMultiplyerFlag(0);
 	EmuState.TurboSpeedFlag=1;
+	SetCPUMultiplyerFlag(0);
 	return;
 }
 

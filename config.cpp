@@ -34,6 +34,7 @@
 
 
 #include "defines.h"
+#include "edbclock.h"
 #include "resource.h"
 #include "tcc1014graphics.h"
 #include "mc6821.h"
@@ -672,7 +673,7 @@ LRESULT CALLBACK CpuConfig(HWND hDlg, UINT message, WPARAM wParam, LPARAM /*lPar
 		CpuIcons[0]=LoadIcon(EmuState.WindowInstance,(LPCTSTR)IDI_MOTO);
 		CpuIcons[1]=LoadIcon(EmuState.WindowInstance,(LPCTSTR)IDI_HITACHI2);
 		SendMessage(hClkSpd,TBM_SETRANGE,TRUE,MAKELONG(2,CurrentConfig.MaxOverclock));
-		sprintf(OutBuffer,"%2.3f Mhz",(float)CurrentConfig.CPUMultiplyer*.894);
+		sprintf(OutBuffer,"%2.3f Mhz",(float)CurrentConfig.CPUMultiplyer*edbclock::slow_mhz);
 		SendMessage(hClkDsp,WM_SETTEXT,0,(LPARAM)(LPCSTR)OutBuffer);
 		SendMessage(hClkSpd,TBM_SETPOS,TRUE, CurrentConfig.CPUMultiplyer);
 		for (temp=0;temp<=3;temp++)
@@ -696,7 +697,7 @@ LRESULT CALLBACK CpuConfig(HWND hDlg, UINT message, WPARAM wParam, LPARAM /*lPar
 
 	case WM_HSCROLL:
 		tmpcfg.CPUMultiplyer = (unsigned char) SendMessage (hClkSpd,TBM_GETPOS,0,0);
-		sprintf(OutBuffer,"%2.3f Mhz",(float)tmpcfg.CPUMultiplyer*.894);
+		sprintf(OutBuffer,"%2.3f Mhz",(float)tmpcfg.CPUMultiplyer*edbclock::slow_mhz);
 		SendDlgItemMessage(hDlg,IDC_CLOCKDISPLAY,WM_SETTEXT,0,(LPARAM)(LPCSTR)OutBuffer);
 		break;
 
@@ -818,7 +819,7 @@ void IncreaseOverclockSpeed()
 	if (hCpuDlg != nullptr) {
 		SendDlgItemMessage(hCpuDlg, IDC_CLOCKSPEED, TBM_SETPOS,
 						   TRUE, CurrentConfig.CPUMultiplyer);
-		sprintf(OutBuffer, "%2.3f Mhz", (float)CurrentConfig.CPUMultiplyer * 0.894);
+		sprintf(OutBuffer, "%2.3f Mhz", (float)CurrentConfig.CPUMultiplyer * edbclock::slow_mhz);
 		SendDlgItemMessage(hCpuDlg, IDC_CLOCKDISPLAY, WM_SETTEXT,
 						   0, (LPARAM)(LPCSTR)OutBuffer);
 	}
@@ -837,7 +838,7 @@ void DecreaseOverclockSpeed()
 	if (hCpuDlg != nullptr) {
 		SendDlgItemMessage(hCpuDlg, IDC_CLOCKSPEED, TBM_SETPOS,
 						   TRUE, CurrentConfig.CPUMultiplyer);
-		sprintf(OutBuffer, "%2.3f Mhz", (float)CurrentConfig.CPUMultiplyer * 0.894);
+		sprintf(OutBuffer, "%2.3f Mhz", (float)CurrentConfig.CPUMultiplyer * edbclock::slow_mhz);
 		SendDlgItemMessage(hCpuDlg, IDC_CLOCKDISPLAY, WM_SETTEXT,
 						   0, (LPARAM)(LPCSTR)OutBuffer);
 	}

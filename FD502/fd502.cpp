@@ -215,6 +215,16 @@ extern "C"
 	__declspec(dllexport) void PakReset()
 	{
 		ResetController();
+		{
+			std::lock_guard<std::mutex> lock(gAutoSequenceMutex);
+			gAutoSequenceRequests.clear();
+			gAutoSequenceInFlight = false;
+			gAutoSequenceExtended = false;
+			gAutoSequenceStatus = 0;
+			gAutoSequenceLastRequested = 0;
+			++gAutoSequenceGeneration;
+		}
+		// Keep all mounted media and the playlist; cancel only pending commands.
 		SetEdbDiskRom();
 		LoadExtRom(External,RomFileName);
 	}
