@@ -157,6 +157,9 @@ struct AutoSequenceDialogState
 
 static INT_PTR CALLBACK AutoSequenceDialogProc(HWND, UINT, WPARAM, LPARAM);
 static void OpenAutoSequenceDialog(HWND owner);
+// Caller holds gAutoSequenceMutex. Derive readback from mounted media,
+// not a stale saved index after manual Drive 3 mounting or ejecting.
+static int MountedAutoSequenceEntryLocked();
 static void LoadAutoSequenceConfig();
 static void SaveAutoSequenceConfigLocked();
 static void RegisterAutoSequenceWatch();
@@ -287,12 +290,7 @@ extern "C"
 		std::lock_guard<std::mutex> lock(gAutoSequenceMutex);
 		if (address == static_cast<unsigned short>(gAutoSequenceAddress + 1) && !gAutoSequencePlaylist.empty())
 		{
-			*value = (gAutoSequenceCurrentEntry >= 0 &&
-				gAutoSequenceCurrentEntry < static_cast<int>(gAutoSequencePlaylist.size()) &&
-				gVirtualDrive[3].FileHandle != nullptr &&
-				_stricmp(gVirtualDrive[3].ImageName,
-					gAutoSequencePlaylist[static_cast<size_t>(gAutoSequenceCurrentEntry)].c_str()) == 0)
-				? static_cast<unsigned char>(gAutoSequenceCurrentEntry + 1) : 0;
+			*value = static_cast<unsigned char>(MountedAutoSequenceEntryLocked() + 1);
 			return true;
 		}
 		if (!gAutoSequenceExtended || gAutoSequenceAddress > 0xFFF8 ||
@@ -829,6 +827,16 @@ long CreateDiskHeader(const char *FileName,unsigned char Type,unsigned char Trac
 	return 0;
 }
 
+static int MountedAutoSequenceEntryLocked()
+{
+	if (gVirtualDrive[3].FileHandle == nullptr ||
+		gVirtualDrive[3].FileHandle == INVALID_HANDLE_VALUE) return -1;
+	for (size_t i=0; i<gAutoSequencePlaylist.size(); ++i)
+		if (_stricmp(gVirtualDrive[3].ImageName,gAutoSequencePlaylist[i].c_str()) == 0)
+			return static_cast<int>(i);
+	return -1;
+}
+
 static void LoadAutoSequenceConfig()
 {
 	std::lock_guard<std::mutex> lock(gAutoSequenceMutex);
@@ -969,16 +977,7 @@ static void ProcessPendingAutoSequence()
 		const int playlist_size = static_cast<int>(gAutoSequencePlaylist.size());
 		// Reconcile against the actual mounted media, not an obsolete INI
 		// index after a manual mount/eject or restart.
-		int current_entry = -1;
-		if (gVirtualDrive[3].FileHandle != nullptr)
-		{
-			for (int i = 0; i < playlist_size; ++i)
-				if (_stricmp(gVirtualDrive[3].ImageName, gAutoSequencePlaylist[i].c_str()) == 0)
-				{
-					current_entry = i;
-					break;
-				}
-		}
+		const int current_entry = MountedAutoSequenceEntryLocked();
 		gAutoSequenceCurrentEntry = current_entry;
 		const bool previous_command =
 			request.address == static_cast<unsigned short>(gAutoSequenceAddress + 1);

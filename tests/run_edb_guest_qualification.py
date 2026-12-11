@@ -24,7 +24,7 @@ def run(root, name, entries, mounted=(), boot=False):
     text += f"PlaylistCount={len(entries)}\n" + "".join(f"Entry{i+1:03}={p}\n" for i,p in enumerate(entries))
     ini.write_text(text, encoding="ascii")
     try:
-        result = subprocess.run([str(exe), "-i", str(ini), "-q", str(report)], cwd=exe.parent, timeout=240)
+        result = subprocess.run([str(exe), "-i", str(ini), "-q", str(report)], cwd=exe.parent, timeout=300)
     finally:
         if report.exists():
             print(report.read_text(errors="replace"), flush=True)

@@ -40,21 +40,39 @@ static int RunEdbQualification(const char* report)
 
 	// The real EDB release boot path is separate from destructive RAM probes.
 	if (Setting().read("Qualification","Boot",0)) {
-		frames(120);
+		// The paste engine advances on QPC wall time, not guest frames.
+		// Run the real input path with a lower bound of one 60 Hz field
+		// of elapsed host time, even on a fast CI machine.
+		auto pacedFrames = [&](unsigned n) {
+			for (unsigned i=0;i<n;++i) {
+				StartRender();
+				RenderFrame(&EmuState);
+				EndRender(1);
+				FrameWait();
+			}
+		};
+		auto command = [&](const char* text, unsigned settle) {
+			if (!check(!GetPaste(),"previous keyboard input complete")) return false;
+			fprintf(out,"COMMAND %s",text); fflush(out);
+			QueueText(text);
+			for (unsigned i=0;i<600 && GetPaste();++i) pacedFrames(1);
+			const bool delivered=check(!GetPaste(),"guest keyboard queue drained");
+			pacedFrames(settle);
+			return delivered;
+		};
+		pacedFrames(120);
 		// The released VER.BAS checks ASCII EDB at $6FF8..$6FFA.
 		auto booted = [&]() {
 			return MemRead8(0x6ff8)==69 && MemRead8(0x6ff9)==68 && MemRead8(0x6ffa)==66;
 		};
 		if (!booted()) {
-			QueueText("DOS\n");
-			for (unsigned i=0;i<360 && !booted();++i) frames(1);
+			command("DOS\n",180);
+			for (unsigned i=0;i<360 && !booted();++i) pacedFrames(1);
 		}
 		if (check(booted(),"released EDB BOOT signature")) {
 			// Give startup time to finish before typing commands. BENCH is
 			// present only in the FD3 playlist, not a physical BOOT/TOOLS drive.
-			frames(120);
-			QueueText("AUTORUN OFF\n"); frames(120);
-			QueueText("CD BENCH\n"); frames(240);
+			pacedFrames(120);
 			// Observe the host mount without changing guest RAM or leaving the
 			// negotiated overlay activated after the command has completed.
 			auto currentEntry = [&]() {
@@ -65,18 +83,44 @@ static int RunEdbQualification(const char* report)
 				if (!alreadyActive) PakCpuMemoryWrite(0,0x7f02);
 				return valid ? static_cast<int>(entry) : -1;
 			};
+			auto observe = [&](const char* stage) {
+				unsigned char sig=0, entry=0, status=0, requested=0, generation=0;
+				const bool active=PakCpuMemoryRead(0x7f05,&sig) && sig==0xed;
+				if (!active) PakCpuMemoryWrite(0xed,0x7f02);
+				PakCpuMemoryRead(0x7f01,&entry);
+				PakCpuMemoryRead(0x7f03,&status);
+				PakCpuMemoryRead(0x7f04,&requested);
+				PakCpuMemoryRead(0x7f07,&generation);
+				if (!active) PakCpuMemoryWrite(0,0x7f02);
+				fprintf(out,"OBSERVE %s entry=%u status=%u request=%u generation=%u pc=%04x drive=%u route=%u/%u/%u owner=%02x/%02x\n",
+					stage,entry,status,requested,generation,CPUGetState().PC,
+					MemRead8(2394),MemRead8(0x5d3b),MemRead8(0x5d99),
+					MemRead8(0x78ff),MemRead8(0x632a),MemRead8(0x632b));
+				fflush(out);
+			};
+			observe("boot");
+			check(currentEntry()==1,"release fixture starts with mounted playlist TOOLS");
+			command("AUTORUN OFF\n",120); observe("autorun-off");
+			command("CD BENCH\n",240); observe("cd-bench");
 			check(currentEntry()==2,"released EDB CD BENCH selected playlist entry");
 			const unsigned routeA=MemRead8(0x632a), routeB=MemRead8(0x632b);
 			fprintf(out,"OBSERVE CD BENCH cache ownership %02x %02x\n",routeA,routeB);
 			check(routeA==0xa5 && routeB==0x5a &&
 				MemRead8(0x5d3b)==0 && MemRead8(0x5d99)==0 && MemRead8(0x78ff)==0,
 				"CD BENCH exposes FD3 with cache relocation ownership");
-			QueueText("CD 0\n"); frames(180);
+			command("CD 0\n",240); observe("cd-0");
 			check(MemRead8(0x632a)==0 && MemRead8(0x632b)==0 &&
 				MemRead8(0x5d3b)==3 && MemRead8(0x5d99)==3 && MemRead8(0x78ff)==3 &&
 				currentEntry()==2,"CD 0 restores D3 cache while preserving mounted BENCH");
-			QueueText("SEQ 1\n"); frames(180);
+			command("SEQ 1\n",180); observe("seq-1");
 			check(currentEntry()==1,"released EDB SEQ 1 mounts first entry");
+			// Repeat named navigation after SEQ to catch stale current entries.
+			command("CD BENCH\n",240); observe("cd-bench-repeat");
+			check(currentEntry()==2,"repeat CD BENCH after SEQ");
+			command("CD 0\n",240); observe("cd-0-repeat");
+			check(MemRead8(0x632a)==0 && MemRead8(0x632b)==0 &&
+				MemRead8(0x5d3b)==3 && MemRead8(0x5d99)==3 && MemRead8(0x78ff)==3,
+				"repeat CD 0 restores D3 cache");
 			fprintf(out,"OBSERVE boot CPU native=%u PC=%04x\n",
 				CPUGetState().IsNative6309, CPUGetState().PC);
 		}
