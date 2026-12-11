@@ -19,7 +19,7 @@ def run(root, name, entries, mounted=(), boot=False):
     ini = root / (name + ".ini")
     report = out / (name + ".txt")
     text = "[Audio]\nRate=0\n[Memory]\nRamSize=3\n[CPU]\nCpuType=1\n[Qualification]\nBoot=" + str(int(boot)) + "\n"
-    text += "[FD-502]\n" + "".join(f"Disk#{i}={p}\n" for i,p in enumerate(mounted))
+    text += "[FD-502]\n" + "".join(f"Disk#{i}={p}\n" for i,p in enumerate(mounted) if p is not None)
     text += "[FD-502 AutoSequence]\nMemoryAddress=32512\nWrap=1\nCurrentEntry=0\n"
     text += f"PlaylistCount={len(entries)}\n" + "".join(f"Entry{i+1:03}={p}\n" for i,p in enumerate(entries))
     ini.write_text(text, encoding="ascii")
@@ -44,4 +44,8 @@ with tempfile.TemporaryDirectory(prefix="edb-guest-") as tmp:
         assert hashlib.sha256(data).hexdigest()==digest, name
         p.write_bytes(data)
         print("Verified release disk:",name,digest,flush=True)
-    run(root,"release-boot",[root/"bench.dsk"],[root/"boot.dsk",root/"tools.dsk"],True)
+    # CDSEQ requires a real current FD3 playlist entry before a search.
+    # Duplicate TOOLS under a different path to avoid exclusive-open conflict.
+    seed = root/"playlist-tools.dsk"
+    seed.write_bytes((root/"tools.dsk").read_bytes())
+    run(root,"release-boot",[seed,root/"bench.dsk"],[root/"boot.dsk",root/"tools.dsk",None,seed],True)

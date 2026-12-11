@@ -39,6 +39,23 @@ public:
 using Tick = std::uint64_t;
 constexpr unsigned field_lines = 262;
 constexpr unsigned field_hz = 60;
+struct RasterSlice { Tick active, sync; };
+// Exact integer division with rational carry. The retained Windows raster
+// model is 262 lines at 60 Hz; HSYNC occupies 5 microseconds per line.
+class RasterClock {
+    Tick linePhase_ = 0, syncPhase_ = 0;
+public:
+    void reset() { linePhase_ = syncPhase_ = 0; }
+    RasterSlice next() {
+        const Tick lineSum = tick_hz + linePhase_;
+        const Tick line = lineSum / (field_hz * field_lines);
+        linePhase_ = lineSum % (field_hz * field_lines);
+        const Tick syncSum = tick_hz * 5 + syncPhase_;
+        const Tick sync = syncSum / 1000000;
+        syncPhase_ = syncSum % 1000000;
+        return {line - sync, sync};
+    }
+};
 // Four VSYNC and three post-VSYNC lines precede the display layout.
 constexpr unsigned trailing_blank(unsigned topOff, unsigned top,
                                    unsigned active, unsigned bottom) {

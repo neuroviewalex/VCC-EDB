@@ -55,16 +55,28 @@ static int RunEdbQualification(const char* report)
 			frames(120);
 			QueueText("AUTORUN OFF\n"); frames(120);
 			QueueText("CD BENCH\n"); frames(240);
-			unsigned char entry=0;
-			const bool selected=PakCpuMemoryRead(0x7f01,&entry) && entry==1;
-			check(selected,"released EDB CD BENCH selected playlist entry");
+			// Observe the host mount without changing guest RAM or leaving the
+			// negotiated overlay activated after the command has completed.
+			auto currentEntry = [&]() {
+				unsigned char entry=0, sig=0;
+				const bool alreadyActive=PakCpuMemoryRead(0x7f05,&sig) && sig==0xed;
+				if (!alreadyActive) PakCpuMemoryWrite(0xed,0x7f02);
+				const bool valid=PakCpuMemoryRead(0x7f01,&entry);
+				if (!alreadyActive) PakCpuMemoryWrite(0,0x7f02);
+				return valid ? static_cast<int>(entry) : -1;
+			};
+			check(currentEntry()==2,"released EDB CD BENCH selected playlist entry");
 			const unsigned routeA=MemRead8(0x632a), routeB=MemRead8(0x632b);
 			fprintf(out,"OBSERVE CD BENCH cache ownership %02x %02x\n",routeA,routeB);
+			check(routeA==0xa5 && routeB==0x5a &&
+				MemRead8(0x5d3b)==0 && MemRead8(0x5d99)==0 && MemRead8(0x78ff)==0,
+				"CD BENCH exposes FD3 with cache relocation ownership");
 			QueueText("CD 0\n"); frames(180);
-			fprintf(out,"OBSERVE CD 0 cache ownership %02x %02x\n",
-				MemRead8(0x632a),MemRead8(0x632b));
-			// Native signature alone cannot certify return to the DOS prompt.
-			// Preserve the actual display for inspection.
+			check(MemRead8(0x632a)==0 && MemRead8(0x632b)==0 &&
+				MemRead8(0x5d3b)==3 && MemRead8(0x5d99)==3 && MemRead8(0x78ff)==3 &&
+				currentEntry()==2,"CD 0 restores D3 cache while preserving mounted BENCH");
+			QueueText("SEQ 1\n"); frames(180);
+			check(currentEntry()==1,"released EDB SEQ 1 mounts first entry");
 			fprintf(out,"OBSERVE boot CPU native=%u PC=%04x\n",
 				CPUGetState().IsNative6309, CPUGetState().PC);
 		}
@@ -140,15 +152,42 @@ static int RunEdbQualification(const char* report)
 		fprintf(out,"MEASURE cpu=%u ticks=%llu cycles=%llu audio=%llu lines=%llu\n",
 			cpu,EdbQualification.ticks,EdbQualification.cycles,EdbQualification.audioEvents,EdbQualification.lines);
 		check(EdbQualification.lines==60*262,"60 fixed 262-line fields");
-		check(EdbQualification.ticks>=edbclock::tick_hz-1 &&
-			EdbQualification.ticks<=edbclock::tick_hz+1,"guest master ticks per 60 fields");
+		check(EdbQualification.ticks==edbclock::tick_hz,"exact guest master ticks per 60 fields");
 		check(EdbQualification.cycles>=edbclock::cpu_hz-4 &&
 			EdbQualification.cycles<=edbclock::cpu_hz+4,"executed guest cycles at EDB speed");
-		check(EdbQualification.audioEvents>=44099 && EdbQualification.audioEvents<=44100,
-			"44.1 kHz guest sample deadlines");
-		store(0xffd8,0);
+		check(EdbQualification.audioEvents==44100,"exact 44.1 kHz guest sample deadlines");
+		store(0xff96,1);
+		check(EmuState.CPUCurrentSpeed>125.284 && EmuState.CPUCurrentSpeed<125.285,
+			"EDB immune to extra turbo multiplier");
+		// Install a disposable in-RAM FIRQ handler and a vector in the
+		// private loaded ROM buffer (never modify the ROM image on disk).
+		MemWrite8(0,0x6204);
+		const unsigned char handler[]={0x7c,0x62,0x04,0xb6,0xff,0x93,0x3b};
+		for(unsigned i=0;i<sizeof(handler);++i) MemWrite8(handler[i],static_cast<unsigned short>(0x2300+i));
+		auto* rom=Getint_rom_pointer();
+		const auto oldHi=rom[0x7ff6], oldLo=rom[0x7ff7];
+		rom[0x7ff6]=0x23; rom[0x7ff7]=0x00;
+		store(0xff90,0x10); // global FIRQ enable
+		store(0xff91,0); // horizontal timer source
+		store(0xff94,0); store(0xff95,3); // four scanlines
+		store(0xff93,0x20);
+		code({0x10,0xce,0x7e,0x00,0x1c,0xbf},2); // LDS / ANDCC
+		loop(); EdbQualification={}; frames(1);
+		fprintf(out,"MEASURE cpu=%u firq-events=%llu handler-count=%u\n",
+			cpu,EdbQualification.timerEvents,MemRead8(0x6204));
+		check(EdbQualification.timerEvents==65 && MemRead8(0x6204)==65,
+			"GIME FIRQ delivered and acknowledged by real guest handler");
+		code({0x1a,0x50},1); store(0xff93,0);
+		rom[0x7ff6]=oldHi; rom[0x7ff7]=oldLo;
+		// Switch speed inside a scheduled CPU slice, rather than through
+		// a host-side speed setter. The store causes an instruction yield.
+		code({0x86,0,0xb7,0xff,0xd8,0x20,0xfe},0);
+		frames(1);
 		check(EmuState.CPUCurrentSpeed>0.8948 && EmuState.CPUCurrentSpeed<0.8950,
-			"guest return to slow CPU speed");
+			"guest instruction-boundary return to slow CPU speed");
+		EdbQualification={}; frames(1);
+		check(EdbQualification.cycles>=14910 && EdbQualification.cycles<=14920,
+			"stock-speed cycle budget in EDB profile");
 		SoftReset();
 		check(!CPUGetState().IsNative6309,"reset clears native CPU mode");
 		check(!PakCpuMemoryRead(0x7f05,&signature),"reset clears extended AutoSequence activation");

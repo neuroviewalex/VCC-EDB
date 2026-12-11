@@ -28,11 +28,15 @@ int main() {
     // 60 complete fields must generate exactly 44,100 scheduled samples.
     Deadline rasterAudio;
     rasterAudio.arm(tick_hz,44100);
-    Timeline fieldClock;
+    RasterClock fieldClock;
+    Tick totalTicks=0, syncTicks=0;
     unsigned samples=0;
     for(unsigned frame=0;frame<60;++frame) {
         for(unsigned lineNo=0;lineNo<field_lines;++lineNo) {
-            auto remaining=fieldClock.quantize(1e9/(field_hz*field_lines));
+            const auto slice=fieldClock.next();
+            auto remaining=slice.active+slice.sync;
+            totalTicks+=remaining;
+            syncTicks+=slice.sync;
             while (remaining >= rasterAudio.remaining()) {
                 remaining -= rasterAudio.remaining();
                 rasterAudio.advance(rasterAudio.remaining());
@@ -43,9 +47,9 @@ int main() {
             rasterAudio.advance(remaining);
         }
     }
-    // Floating conversion can land one tick short at an exact boundary.
-    // The next sub-tick is carried, not discarded.
-    assert(samples==44100 || (samples==44099 && rasterAudio.remaining()==1));
+    assert(totalTicks==tick_hz);
+    assert(syncTicks==(tick_hz*5*field_hz*field_lines)/1000000);
+    assert(samples==44100);
     Deadline audio, timer;
     audio.arm(tick_hz,44100);
     timer.arm(17*4*resolution);

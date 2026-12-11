@@ -95,6 +95,7 @@ static int SndEnable=1;
 static int OverClock=1;
 // The EDB profile owns a master-tick timeline at both guest clock speeds.
 static edbclock::Timeline edbTimeline;
+static edbclock::RasterClock edbRaster;
 static edbclock::Deadline edbTimer, edbAudio;
 static bool edbTimelineActive = false;
 static bool edbCpuRunning = false;
@@ -142,6 +143,7 @@ std::string CvtStrToSC(std::string);
 using namespace std;
 
 _inline void CPUCycle(double nanoseconds);
+static void EdbCPUCycle(edbclock::Tick ticks);
 
 void UpdateAudio()
 {
@@ -431,17 +433,22 @@ _inline void HLINE()
 #endif
 	UpdateAudio();
 
-	// First part of the line
+	// EDB guest raster runs entirely in integer master ticks. Keep the
+	// inherited floating-point scheduler for the ordinary clock profile.
+	if (EdbProfile())
+	{
+		const auto slice = edbRaster.next();
+		EdbCPUCycle(slice.active);
+		HSYNC(0);
+		PakTimer();
+		EdbCPUCycle(slice.sync);
+		HSYNC(1);
+		return;
+	}
 	CPUCycle(NanosPerLine - HSYNCWidthInNanos);
-
-	// HSYNC going low.
 	HSYNC(0);
 	PakTimer();
-
-	// Run for a bit.
 	CPUCycle(HSYNCWidthInNanos);
-
-	// HSYNC goes high
 	HSYNC(1);
 }
 
@@ -468,7 +475,7 @@ static void EdbRefreshDeadlines()
 	}
 }
 
-static void EdbCPUCycle(double nanoseconds)
+static void EdbCPUCycle(edbclock::Tick remaining)
 {
 	using namespace edbclock;
 	if (!edbTimelineActive)
@@ -478,7 +485,6 @@ static void EdbCPUCycle(double nanoseconds)
 		edbTimelineActive = true;
 	}
 	EdbRefreshDeadlines();
-	auto remaining = edbTimeline.quantize(nanoseconds);
 	while (remaining > 0)
 	{
 		if (EmuState.Debugger.IsHalted()) break;
@@ -542,14 +548,10 @@ _inline void CPUCycle(double NanosToRun)
 	}
 
 	EmuState.Debugger.TraceEmulatorCycle(VCC::TraceEvent::EmulatorCycle, 10, NanosToRun, 0, 0, 0, 0);
-	if (EdbProfile())
-	{
-		EdbCPUCycle(NanosToRun);
-		return;
-	}
 	if (edbTimelineActive)
 	{
 		edbTimelineActive = false;
+		edbRaster.reset();
 		CycleDrift = 0;
 	}
 	NanosThisLine += NanosToRun;
@@ -693,6 +695,7 @@ void MiscReset()
 	OldMaster=0;
 	NanosToInterrupt=0;
 	edbTimeline.reset();
+	edbRaster.reset();
 	edbTimer.disable();
 	edbAudio.disable();
 	edbTimelineActive = false;
