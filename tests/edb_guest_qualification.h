@@ -2,6 +2,8 @@
 // Uses production CPU, MMU, scheduler and cartridge entry points.
 #include <initializer_list>
 #include <cstring>
+extern FILE* EdbWatchTrace;
+extern unsigned EdbWatchTraceCount;
 static int RunEdbQualification(const char* report)
 {
 	FILE* out = fopen(report, "w");
@@ -60,7 +62,20 @@ static int RunEdbQualification(const char* report)
 			pacedFrames(settle);
 			return delivered;
 		};
+		EdbWatchTrace=out;
+		EdbWatchTraceCount=0;
+		auto mounted = [&]() {
+			unsigned char entry=0;
+			PakCpuMemoryWrite(0xed,0x7f02);
+			const bool valid=PakCpuMemoryRead(0x7f01,&entry);
+			PakCpuMemoryWrite(0,0x7f02);
+			return valid ? static_cast<int>(entry) : -1;
+		};
+		const int entryBeforeBoot=mounted();
+		fprintf(out,"OBSERVE pre-boot mounted=%d\n",entryBeforeBoot);
+		check(entryBeforeBoot==1,"release fixture initially mounts TOOLS");
 		pacedFrames(120);
+		fprintf(out,"OBSERVE after ROM startup mounted=%d\n",mounted());
 		// The released VER.BAS checks ASCII EDB at $6FF8..$6FFA.
 		auto booted = [&]() {
 			return MemRead8(0x6ff8)==69 && MemRead8(0x6ff9)==68 && MemRead8(0x6ffa)==66;
@@ -99,7 +114,7 @@ static int RunEdbQualification(const char* report)
 				fflush(out);
 			};
 			observe("boot");
-			check(currentEntry()==1,"release fixture starts with mounted playlist TOOLS");
+			check(currentEntry()==entryBeforeBoot,"boot preserves initial playlist media");
 			command("AUTORUN OFF\n",120); observe("autorun-off");
 			command("CD BENCH\n",240); observe("cd-bench");
 			check(currentEntry()==2,"released EDB CD BENCH selected playlist entry");
@@ -124,6 +139,7 @@ static int RunEdbQualification(const char* report)
 			fprintf(out,"OBSERVE boot CPU native=%u PC=%04x\n",
 				CPUGetState().IsNative6309, CPUGetState().PC);
 		}
+		EdbWatchTrace=nullptr;
 		fclose(out);
 		timeEndPeriod(1);
 		return ok ? 0 : 1;
@@ -181,6 +197,16 @@ static int RunEdbQualification(const char* report)
 				&& MemRead8(0x6201)==((bank>>8)^0xa5);
 		}
 		check(isolated,"1024 physical banks read back without aliasing");
+		// Independently map the same logical page in the two GIME tasks.
+		store(0xff91,0);
+		store(0xff9b,0); store(0xffa2,100);
+		store(0xff9b,0x20); store(0xffaa,188); // task 1 bank 700
+		store(0xff91,1);
+		code({0xfc,0x50,0x00,0xfd,0x62,0x00},2);
+		check(MemRead16(0x6200)==0xbca7,"task 1 high-bank read");
+		store(0xff91,0);
+		code({0xfc,0x50,0x00,0xfd,0x62,0x00},2);
+		check(MemRead16(0x6200)==0x64a5,"task 0 mapping preserved");
 		store(0xff90,0);
 		store(0xff9b,0);
 		if (cpu==1) {
@@ -200,6 +226,8 @@ static int RunEdbQualification(const char* report)
 		check(EdbQualification.cycles>=edbclock::cpu_hz-4 &&
 			EdbQualification.cycles<=edbclock::cpu_hz+4,"executed guest cycles at EDB speed");
 		check(EdbQualification.audioEvents==44100,"exact 44.1 kHz guest sample deadlines");
+		check(EdbQualification.audioSamples==44100 && EdbQualification.audioFieldErrors==0,
+			"actual guest audio buffer receives exactly 735 samples per field");
 		store(0xff96,1);
 		check(EmuState.CPUCurrentSpeed>125.284 && EmuState.CPUCurrentSpeed<125.285,
 			"EDB immune to extra turbo multiplier");
@@ -221,6 +249,24 @@ static int RunEdbQualification(const char* report)
 			cpu,EdbQualification.timerEvents,MemRead8(0x6204));
 		check(EdbQualification.timerEvents==65 && MemRead8(0x6204)==65,
 			"GIME FIRQ delivered and acknowledged by real guest handler");
+		// Ten seconds of concurrent guest FIRQ, raster and PCM scheduling.
+		// Use a 16-bit interrupt count; retain the timer's fractional phase.
+		const unsigned char longHandler[]={0x7c,0x62,0x05,0x26,0x03,
+			0x7c,0x62,0x04,0xb6,0xff,0x93,0x3b};
+		for(unsigned i=0;i<sizeof(longHandler);++i)
+			MemWrite8(longHandler[i],static_cast<unsigned short>(0x2300+i));
+		MemWrite16(0,0x6204);
+		EdbQualification={}; frames(600);
+		fprintf(out,"MEASURE endurance cpu=%u ticks=%llu cycles=%llu firq=%llu handled=%u audio=%llu buffered=%llu field-errors=%llu\n",
+			cpu,EdbQualification.ticks,EdbQualification.cycles,EdbQualification.timerEvents,
+			MemRead16(0x6204),EdbQualification.audioEvents,EdbQualification.audioSamples,
+			EdbQualification.audioFieldErrors);
+		check(EdbQualification.ticks==10*edbclock::tick_hz &&
+			EdbQualification.lines==600*262,"ten-second master/raster endurance");
+		check(EdbQualification.timerEvents==39300 && MemRead16(0x6204)==39300,
+			"ten-second FIRQ endurance without missed acknowledgements");
+		check(EdbQualification.audioEvents==441000 && EdbQualification.audioSamples==441000 &&
+			EdbQualification.audioFieldErrors==0,"ten-second guest PCM cadence without missing/duplicate samples");
 		code({0x1a,0x50},1); store(0xff93,0);
 		rom[0x7ff6]=oldHi; rom[0x7ff7]=oldLo;
 		// Switch speed inside a scheduled CPU slice, rather than through

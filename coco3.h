@@ -35,6 +35,7 @@ extern bool EdbCpuYieldRequested;
 #ifdef VCC_EDB_QUALIFICATION
 struct EdbQualificationCounters {
 	unsigned long long ticks, cycles, timerEvents, audioEvents, lines;
+	unsigned long long audioSamples, audioFieldErrors;
 };
 extern EdbQualificationCounters EdbQualification;
 #endif

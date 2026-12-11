@@ -28,6 +28,11 @@ This file is part of VCC (Virtual Color Computer).
 #include "pakinterface.h"
 #include <vcc/util/logger.h>
 #include "hd6309.h"
+#ifdef VCC_EDB_QUALIFICATION
+#include "mc6809.h"
+FILE* EdbWatchTrace = nullptr;
+unsigned EdbWatchTraceCount = 0;
+#endif
 #include <vcc/util/FileOps.h>
 #include "pakinterface.h"
 
@@ -392,7 +397,21 @@ void CpuMemWrite8(unsigned char data, unsigned short address)
 	// watches writes as a side channel, then the normal MMU path still
 	// performs the RAM/ROM/I/O write exactly as it did before the watch existed.
 	if (PakCpuMemoryWriteIsWatched(address))
+	{
+#ifdef VCC_EDB_QUALIFICATION
+		if (EdbWatchTrace && EdbWatchTraceCount < 256)
+		{
+			++EdbWatchTraceCount;
+			const auto regs = EmuState.CpuType == 1 ? HD6309GetState() : MC6809GetState();
+			fprintf(EdbWatchTrace,
+				"WATCH pc=%04x address=%04x data=%02x previous=%02x bank=%u EDB=%02x/%02x/%02x\n",
+				regs.PC,address,data,MemRead8(address),MmuRegisters[MmuState][address>>13],
+				MemRead8(0x6ff8),MemRead8(0x6ff9),MemRead8(0x6ffa));
+			fflush(EdbWatchTrace);
+		}
+#endif
 		PakCpuMemoryWrite(data, address);
+	}
 
 	MemWrite8(data, address);
 }

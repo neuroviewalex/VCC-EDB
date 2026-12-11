@@ -317,6 +317,12 @@ float RenderFrame (SystemState *RFState)
 		FlushCassetteBuffer(CassBuffer,&CassIndex);
 		break;
 	}
+#ifdef VCC_EDB_QUALIFICATION
+	EdbQualification.audioSamples += AudioIndex;
+	if (EdbProfile() && SoundOutputMode == 0 && SoundRate == AUDIO_RATE &&
+		AudioIndex != AUDIO_RATE / TARGETFRAMERATE)
+		++EdbQualification.audioFieldErrors;
+#endif
 	FlushAudioBuffer(AudioBuffer, AudioIndex << 2);
 	AudioIndex=0;
 
