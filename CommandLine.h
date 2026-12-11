@@ -37,6 +37,9 @@ struct CmdLineArguments {
     bool NoOutput;
     char Screenshot[CL_MAX_PATH];
     unsigned int MaxFrames;
+#ifdef VCC_EDB_QUALIFICATION
+    char QualificationReport[CL_MAX_PATH];
+#endif
 };
 extern struct CmdLineArguments CmdArg;
 

@@ -121,6 +121,9 @@ void save_key_down(unsigned char kb_char, unsigned char OEMscan);
 void raise_saved_keys();
 void FunctionHelpBox(HWND);
 void SetupClock();
+#ifdef VCC_EDB_QUALIFICATION
+static int RunEdbQualification(const char* report);
+#endif
 HMENU GetConfMenu();
 HMENU DrawCartMenu(HWND hWnd);
 
@@ -169,6 +172,10 @@ int APIENTRY WinMain(_In_ HINSTANCE hInstance,
 	// Parse command line
 	memset(&CmdArg,0,sizeof(CmdArg));
 	if (strlen(lpCmdLine)>0) GetCmdLineArgs(lpCmdLine);
+#ifdef VCC_EDB_QUALIFICATION
+	// Qualification must never use the operator's ordinary Vcc.ini.
+	if (*CmdArg.QualificationReport && !*CmdArg.IniFile) return 2;
+#endif
 
 	Cls(0,&EmuState);
 	EmuState.Throttle = 1;
@@ -192,6 +199,17 @@ int APIENTRY WinMain(_In_ HINSTANCE hInstance,
 		exit(0);
 	}
 
+#ifdef VCC_EDB_QUALIFICATION
+	if (*CmdArg.QualificationReport)
+	{
+		// No physical audio device is needed for guest timing measurements.
+		LoadModule();
+		const int result = RunEdbQualification(CmdArg.QualificationReport);
+		UnloadDll();
+		CloseScreen();
+		return result;
+	}
+#endif
 	InitSound();
 	LoadModule();
 
@@ -894,6 +912,10 @@ void SoftReset()
 	SetCPUMultiplyerFlag(0);
 	return;
 }
+
+#ifdef VCC_EDB_QUALIFICATION
+#include "tests/edb_guest_qualification.h"
+#endif
 
 // Message handler for the About box.
 INT_PTR CALLBACK About(HWND hDlg, UINT message, WPARAM wParam, LPARAM /*lParam*/)

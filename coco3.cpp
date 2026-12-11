@@ -100,6 +100,9 @@ static bool edbTimelineActive = false;
 static bool edbCpuRunning = false;
 static bool edbTimerDirty = true, edbAudioDirty = true;
 bool EdbCpuYieldRequested = false;
+#ifdef VCC_EDB_QUALIFICATION
+EdbQualificationCounters EdbQualification{};
+#endif
 static bool EdbProfile()
 {
 	return EmuState.OverclockFlag &&
@@ -423,6 +426,9 @@ DisplayDetails GetDisplayDetails(const int clientWidth, const int clientHeight)
 
 _inline void HLINE()
 {
+#ifdef VCC_EDB_QUALIFICATION
+	++EdbQualification.lines;
+#endif
 	UpdateAudio();
 
 	// First part of the line
@@ -493,6 +499,10 @@ static void EdbCPUCycle(double nanoseconds)
 		}
 		const auto elapsed = edbTimeline.finish(step, cycleTicks, requested, unused,
 			EdbCpuYieldRequested);
+#ifdef VCC_EDB_QUALIFICATION
+		EdbQualification.ticks += elapsed;
+		EdbQualification.cycles += static_cast<unsigned long long>(requested - unused);
+#endif
 		remaining -= elapsed;
 		edbTimer.advance(elapsed);
 		edbAudio.advance(elapsed);
@@ -502,11 +512,17 @@ static void EdbCPUCycle(double nanoseconds)
 		if (!edbTimerDirty && edbTimer.due())
 		{
 			edbTimer.reload();
+#ifdef VCC_EDB_QUALIFICATION
+			++EdbQualification.timerEvents;
+#endif
 			GimeAssertTimerInterupt();
 		}
 		if (!edbAudioDirty && edbAudio.due())
 		{
 			edbAudio.reload();
+#ifdef VCC_EDB_QUALIFICATION
+			++EdbQualification.audioEvents;
+#endif
 			AudioEvent();
 		}
 		EdbRefreshDeadlines();

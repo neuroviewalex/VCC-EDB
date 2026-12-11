@@ -113,7 +113,11 @@ int GetCmdLineArgs(const char *CmdString)
     // Options that require values need to be known by the parser
     // to allow seperation between option code and value.
     // -i and -p both require options
-	static const char * ValueRequired = "ip";
+	#ifdef VCC_EDB_QUALIFICATION
+    static const char * ValueRequired = "ipq";
+#else
+    static const char * ValueRequired = "ip";
+#endif
 
     // Initialize the global variables set by this routine
     memset(&CmdArg,0,sizeof(CmdArg));
@@ -136,6 +140,12 @@ int GetCmdLineArgs(const char *CmdString)
                 CmdArg.IniFile[len] = '\0';
                 break;
 
+#ifdef VCC_EDB_QUALIFICATION
+            case 'q':
+                strncpy(CmdArg.QualificationReport,token+2,CL_MAX_PATH-1);
+                CmdArg.NoOutput = true;
+                break;
+#endif
 #if USE_DEBUG_OPTIONS
             // "-n" render no output at all for running in batch mode.
             case 'n':

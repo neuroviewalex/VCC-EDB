@@ -32,6 +32,12 @@ struct DisplayDetails
 
 // Set only while the EDB scheduler is executing an instruction slice.
 extern bool EdbCpuYieldRequested;
+#ifdef VCC_EDB_QUALIFICATION
+struct EdbQualificationCounters {
+	unsigned long long ticks, cycles, timerEvents, audioEvents, lines;
+};
+extern EdbQualificationCounters EdbQualification;
+#endif
 void SetClockSpeed(unsigned int Cycles);
 void SetLinesperScreen(unsigned char Lines);
 DisplayDetails GetDisplayDetails(const int clientWidth, const int clientHeight);
