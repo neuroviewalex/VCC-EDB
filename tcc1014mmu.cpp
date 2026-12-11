@@ -372,6 +372,14 @@ unsigned char CpuMemRead8(unsigned short address)
 	return MemRead8(address);
 }
 
+unsigned short CpuMemRead16(unsigned short address)
+{
+	// Preserve CPU bus order and 16-bit wrapping for protocol word reads.
+	const auto hi = CpuMemRead8(address);
+	const auto lo = CpuMemRead8(static_cast<unsigned short>(address + 1));
+	return static_cast<unsigned short>((hi << 8) | lo);
+}
+
 void CpuMemWrite8(unsigned char data, unsigned short address)
 {
 	// Cartridge observers must never consume a CPU store.  AutoSequence

@@ -884,6 +884,7 @@ void SoftReset()
 	PiaReset();
 	CPUReset();
 	GimeReset();
+	GimeRegistersReset();
 	MmuReset();
 	LoadRom();
 	ResetBus();

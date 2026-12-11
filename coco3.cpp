@@ -438,6 +438,10 @@ _inline void CPUCycle(double NanosToRun)
 			StateSwitch += 2;
 		// Dispatch only the earliest event, then recompute deadlines.
 		// Do not jump past repeated audio or timer events in a single slice.
+		// Timer/audio deadlines may have been changed by guest I/O during a
+		// preceding CPU slice. Never run a negative-duration slice.
+		if (IntEnable && NanosToInterrupt < 0) NanosToInterrupt = 0;
+		if (SndEnable && NanosToSoundSample < 0) NanosToSoundSample = 0;
 		if (StateSwitch == 3)
 		{
 			if (NanosToInterrupt < NanosToSoundSample) StateSwitch = 1;

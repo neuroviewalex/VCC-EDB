@@ -33,6 +33,7 @@ This file is part of VCC (Virtual Color Computer).
 static inline unsigned char ReadStack8(unsigned short address) { return MemRead8(address); }
 static inline void WriteStack8(unsigned char data, unsigned short address) { MemWrite8(data, address); }
 #define MemRead8 CpuMemRead8
+#define MemRead16 CpuMemRead16
 #define MemWrite8 CpuMemWrite8
 #define MemWrite16 CpuMemWrite16
 

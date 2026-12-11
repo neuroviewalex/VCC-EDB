@@ -1,0 +1,102 @@
+"""Native Windows FD502 DLL regression with disposable DSK images.
+Direct cartridge ABI coverage; does not claim MPI or guest EDB runtime coverage.
+"""
+import ctypes as C
+import pathlib
+import sys
+import tempfile
+
+dll = C.CDLL(str(pathlib.Path(sys.argv[1]).resolve()))
+B, W, Z, P = C.c_ubyte, C.c_ushort, C.c_size_t, C.c_void_p
+IRQ = C.CFUNCTYPE(None, Z, C.c_int, C.c_int)
+LINE = C.CFUNCTYPE(None, Z, C.c_bool)
+WRITE = C.CFUNCTYPE(None, Z, B, W)
+READ = C.CFUNCTYPE(B, Z, W)
+WATCH = C.CFUNCTYPE(None, Z, W, C.c_bool)
+class Callbacks(C.Structure):
+    _fields_ = [('irq', IRQ), ('line', LINE), ('write', WRITE), ('read', READ), ('watch', WATCH)]
+watches = []
+cb = Callbacks(IRQ(lambda *args: None), LINE(lambda *args: None),
+               WRITE(lambda *args: None), READ(lambda *args: 0),
+               WATCH(lambda slot, addr, enabled: watches.append((slot, addr, enabled))))
+def bind(name, args, result=None):
+    fn = getattr(dll, name)
+    fn.argtypes, fn.restype = args, result
+    return fn
+init = bind('PakInitialize', [Z, C.c_char_p, P, C.POINTER(Callbacks)])
+terminate = bind('PakTerminate', [])
+reset = bind('PakReset', [])
+heartbeat = bind('PakProcessHorizontalSync', [])
+poke = bind('PakCpuMemoryWrite', [B, W])
+read = bind('PakCpuMemoryRead', [W, C.POINTER(B)], C.c_bool)
+write_port = bind('PakWritePort', [B, B])
+read_port = bind('PakReadPort', [B], B)
+BASE = 0x7f00
+def peek(offset):
+    out = B()
+    assert read(BASE + offset, C.byref(out)), f"register {offset} inaccessible"
+    return out.value
+def request(index, expected, current):
+    generation = peek(7)
+    poke(index, BASE)
+    assert peek(3) == 1, "not pending"
+    heartbeat()
+    assert peek(3) == expected, (index, peek(3), expected)
+    assert peek(1) == current, (index, peek(1), current)
+    assert peek(7) == ((generation + 1) & 255), "generation"
+def sector():
+    write_port(0x40, 0x48) # drive 3 + motor
+    write_port(0x49, 0)
+    write_port(0x4a, 1)
+    write_port(0x48, 0x80)
+    data = bytes(read_port(0x4b) for _ in range(256))
+    heartbeat()
+    assert not read_port(0x48) & 5, "sector completion BUSY/LOSTDATA"
+    return data
+with tempfile.TemporaryDirectory(prefix='vcc-edb-test-') as temp:
+    root = pathlib.Path(temp)
+    a, b, missing = (root / name for name in ('a.dsk', 'b.dsk', 'missing.dsk'))
+    a.write_bytes(bytes([0x31]) * 161280)
+    b.write_bytes(bytes([0x42]) * 161280)
+    ini = root / 'test.ini'
+    ini.write_text('[FD-502 AutoSequence]\nMemoryAddress=32512\nWrap=1\nPlaylistCount=3\nCurrentEntry=0\n'
+                   f'Entry001={a}\nEntry002={b}\nEntry003={missing}\n', encoding='ascii')
+    init(0, str(ini).encode('mbcs'), None, C.byref(cb))
+    try:
+        assert (0, BASE, True) in watches
+        poke(0xed, BASE+2)
+        assert (peek(2), peek(5), peek(6)) == (3, 0xed, 1)
+        request(1, 2, 1)
+        assert sector() == bytes([0x31]) * 256
+        request(2, 2, 2)
+        assert sector() == bytes([0x42]) * 256
+        request(3, 4, 2)
+        assert sector() == bytes([0x42]) * 256, "failed mount changed media"
+        poke(0, BASE+1)
+        heartbeat()
+        assert (peek(3), peek(1)) == (2, 1)
+        request(4, 3, 1)
+        # Active read must keep the old disk until the complete transfer.
+        write_port(0x49, 0); write_port(0x4a, 1); write_port(0x48, 0x80)
+        poke(2, BASE); heartbeat()
+        assert (peek(3), peek(1)) == (1, 1)
+        assert bytes(read_port(0x4b) for _ in range(256)) == bytes([0x31])*256
+        heartbeat()
+        assert (peek(3), peek(1)) == (2, 2)
+        # A complete sector write finishes without an extra guest byte.
+        write_port(0x49, 0); write_port(0x4a, 1); write_port(0x48, 0xa0)
+        for _ in range(256): write_port(0x4b, 0x73)
+        for _ in range(6): heartbeat()
+        assert not read_port(0x48) & 5
+        assert sector() == bytes([0x73])*256
+        # Cancel pending mount on reset; preserve mounted media.
+        poke(1, BASE); reset(); heartbeat(); poke(0xed, BASE+2)
+        assert (peek(3), peek(1)) == (0, 2)
+        assert sector() == bytes([0x73])*256
+        request(1, 2, 1)
+        assert sector() == bytes([0x31])*256
+        print('PASS direct FD502 ABI: watch, signature, selection, sector bytes, failure rollback, previous, invalid, busy defer, write completion, reset cancellation')
+    finally:
+        terminate()
+    assert a.read_bytes() == bytes([0x31])*161280
+    assert b.read_bytes() == bytes([0x73])*256 + bytes([0x42])*(161280-256)

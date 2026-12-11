@@ -66,10 +66,14 @@ static void RefreshCpuMemoryReadWatchAddress()
 		if (!gCpuWriteWatchEnabled[slot].load(std::memory_order_acquire))
 			continue;
 		const unsigned int base = gCpuWriteWatchAddress[slot].load(std::memory_order_relaxed);
-		if (base < 0xFFFF)
+		if (base <= 0xFFF8)
 		{
+			if (read_address != 0x10000 && read_address != base + 1)
+			{
+				read_address = 0x10001; // multiple distinct watch ranges
+				break;
+			}
 			read_address = base + 1;
-			break;
 		}
 	}
 	gCpuMemoryReadWatchAddress.store(read_address, std::memory_order_release);
@@ -106,7 +110,15 @@ bool PakCpuMemoryWriteIsWatched(unsigned short address)
 bool PakCpuMemoryReadIsWatched(unsigned short address)
 {
 	const unsigned int legacy = gCpuMemoryReadWatchAddress.load(std::memory_order_acquire);
-	return legacy != 0x10000 && address >= legacy && address <= legacy + 6;
+	if (legacy != 0x10001)
+		return legacy != 0x10000 && address >= legacy && address <= legacy + 6;
+	for (size_t slot = 0; slot < 5; ++slot)
+	{
+		if (!gCpuWriteWatchEnabled[slot].load(std::memory_order_acquire)) continue;
+		const auto base = gCpuWriteWatchAddress[slot].load(std::memory_order_relaxed);
+		if (base <= 0xFFF8 && address > base && address <= base + 7) return true;
+	}
+	return false;
 }
 
 void PakCpuMemoryWrite(unsigned char value, unsigned short address)

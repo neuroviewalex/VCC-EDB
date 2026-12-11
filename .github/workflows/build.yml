@@ -47,6 +47,12 @@ jobs:
           $env:_CL_ = '/DUSE_LOGGING'
           msbuild Vcc.sln /m /p:Configuration=Release /p:Platform=$platform /bl:build-logging.binlog
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Native FD502 AutoSequence regression (x64)
+        if: matrix.platform == 'x64'
+        shell: pwsh
+        run: |
+          python tests/fd502_autosequence_test.py __bin/x64/Release/fd502.dll
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify executable and DLL architectures
         shell: python
         run: |

@@ -257,7 +257,7 @@ extern "C"
 			address != static_cast<unsigned short>(gAutoSequenceAddress + 1)) return;
 		if (gAutoSequenceExtended && (gAutoSequenceInFlight || !gAutoSequenceRequests.empty()))
 		{
-			// A busy protocol request cannot supersede the active transaction.
+			// Preserve both the active request and its receipt/status.
 			return;
 		}
 		gAutoSequenceLastRequested = value;
@@ -271,13 +271,6 @@ extern "C"
 		if (gAutoSequenceRequests.size() >= AUTO_SEQUENCE_MAX_PENDING_REQUESTS)
 		{
 			DLOG_C("AutoSequence: command queue full; dropping command\\n");
-			gAutoSequenceStatus = 6;
-			++gAutoSequenceGeneration;
-			return;
-		}
-		// Single-flight only in extended mode; preserve legacy FIFO semantics.
-		if (gAutoSequenceExtended && (gAutoSequenceInFlight || !gAutoSequenceRequests.empty()))
-		{
 			gAutoSequenceStatus = 6;
 			++gAutoSequenceGeneration;
 			return;
@@ -973,8 +966,20 @@ static void ProcessPendingAutoSequence()
 		gAutoSequenceInFlight = true;
 		request_epoch = gAutoSequenceEpoch;
 
-		const int current_entry = gAutoSequenceCurrentEntry;
 		const int playlist_size = static_cast<int>(gAutoSequencePlaylist.size());
+		// Reconcile against the actual mounted media, not an obsolete INI
+		// index after a manual mount/eject or restart.
+		int current_entry = -1;
+		if (gVirtualDrive[3].FileHandle != nullptr)
+		{
+			for (int i = 0; i < playlist_size; ++i)
+				if (_stricmp(gVirtualDrive[3].ImageName, gAutoSequencePlaylist[i].c_str()) == 0)
+				{
+					current_entry = i;
+					break;
+				}
+		}
+		gAutoSequenceCurrentEntry = current_entry;
 		const bool previous_command =
 			request.address == static_cast<unsigned short>(gAutoSequenceAddress + 1);
 
@@ -1062,13 +1067,15 @@ static void ProcessPendingAutoSequence()
 		gAutoSequenceStatus = 2;
 		gAutoSequenceInFlight = false;
 		++gAutoSequenceGeneration;
-		SaveAutoSequenceConfigLocked();
+		// Selection changes do not change the playlist. Avoid deleting and
+		// rewriting up to 255 entries from the emulation heartbeat.
+		Setting().write(AUTO_SEQUENCE_SECTION, "CurrentEntry", target + 1);
+		if (PersistDisks)
+			Setting().write(MS_FD502, "Disk#3", gVirtualDrive[3].ImageName);
 	}
 
-	if (PersistDisks)
-		Setting().write(MS_FD502, "Disk#3", gVirtualDrive[3].ImageName);
-
-	SendMessage(gVccWnd, WM_VCC_UPD_MENU, (WPARAM)0, (LPARAM)0);
+	// Do not synchronously wait for the UI while holding host/MPI locks.
+	PostMessage(gVccWnd, WM_VCC_UPD_MENU, (WPARAM)0, (LPARAM)0);
 }
 
 static void RefreshAutoSequenceList(HWND hDlg, const AutoSequenceDialogState& state)

@@ -248,12 +248,15 @@ int mount_disk_image(const char *filename,unsigned char drive)
 {
 	unsigned int Temp=0;
 	Temp=MountDisk(filename,drive);
+	// Never leave a failed open or partially validated image visible.
+	if (Temp != 0) unmount_disk_image(drive);
 	return(!Temp);
 }
 
 void unmount_disk_image(unsigned char drive)
 {
-	if (gVirtualDrive[drive].FileHandle !=nullptr)
+	if (gVirtualDrive[drive].FileHandle != nullptr &&
+		gVirtualDrive[drive].FileHandle != INVALID_HANDLE_VALUE)
 		CloseHandle(gVirtualDrive[drive].FileHandle);
 	gVirtualDrive[drive].FileHandle=nullptr;
 	gVirtualDrive[drive].ImageType=0;
@@ -305,12 +308,19 @@ unsigned char MountDisk(const char *FileName,unsigned char disk)
 			gVirtualDrive[disk].WriteProtect=0xFF;
 		}
 		if (gVirtualDrive[disk].FileHandle==INVALID_HANDLE_VALUE)
-			return 1; //Give up cant mount it
+		{
+			gVirtualDrive[disk].FileHandle = nullptr;
+			return 1;
+		}
 		strcpy(gVirtualDrive[disk].ImageName,FileName);
-		gVirtualDrive[disk].FileSize= GetFileSize(gVirtualDrive[disk].FileHandle,nullptr);
+		const DWORD fileSize = GetFileSize(gVirtualDrive[disk].FileHandle,nullptr);
+		if (fileSize == INVALID_FILE_SIZE || fileSize < HEADERBUFFERSIZE ||
+			fileSize > 0x7fffffffUL) return 1;
+		gVirtualDrive[disk].FileSize = static_cast<long>(fileSize);
 		gVirtualDrive[disk].HeaderSize = gVirtualDrive[disk].FileSize % 256;
 		SetFilePointer(gVirtualDrive[disk].FileHandle,0,nullptr,FILE_BEGIN);
-		ReadFile(gVirtualDrive[disk].FileHandle,HeaderBlock,HEADERBUFFERSIZE,&BytesRead,nullptr);
+		if (!ReadFile(gVirtualDrive[disk].FileHandle,HeaderBlock,HEADERBUFFERSIZE,&BytesRead,nullptr)
+			|| BytesRead != HEADERBUFFERSIZE) return 1;
 	}
 	else
 		gVirtualDrive[disk].HeaderSize=0xFF;
@@ -341,12 +351,22 @@ unsigned char MountDisk(const char *FileName,unsigned char disk)
 		}
 		else
 			gVirtualDrive[disk].ImageType=JVC;
+		if (gVirtualDrive[disk].SectorSize > 3 ||
+			gVirtualDrive[disk].Sides < 1 || gVirtualDrive[disk].Sides > 2 ||
+			gVirtualDrive[disk].Sectors == 0 ||
+			gVirtualDrive[disk].Sectors * BytesperSector[gVirtualDrive[disk].SectorSize] > sizeof(TransferBuffer))
+			return 1;
 		gVirtualDrive[disk].TrackSize = gVirtualDrive[disk].Sectors * BytesperSector[gVirtualDrive[disk].SectorSize];
 	break;
 
 	case 12:
 		gVirtualDrive[disk].ImageType=VDK;	//VDK
 		gVirtualDrive[disk].Sides = HeaderBlock[9];
+		if (gVirtualDrive[disk].SectorSize > 3 ||
+			gVirtualDrive[disk].Sides < 1 || gVirtualDrive[disk].Sides > 2 ||
+			gVirtualDrive[disk].Sectors == 0 ||
+			gVirtualDrive[disk].Sectors * BytesperSector[gVirtualDrive[disk].SectorSize] > sizeof(TransferBuffer))
+			return 1;
 		gVirtualDrive[disk].TrackSize = gVirtualDrive[disk].Sectors * BytesperSector[gVirtualDrive[disk].SectorSize];
 		break;
 
@@ -355,6 +375,8 @@ unsigned char MountDisk(const char *FileName,unsigned char disk)
 		if (gVirtualDrive[disk].WriteProtect != 0xFF)
 			gVirtualDrive[disk].WriteProtect = HeaderBlock[0];
 		gVirtualDrive[disk].TrackSize = (HeaderBlock[3]<<8 | HeaderBlock[2]);
+		if (gVirtualDrive[disk].TrackSize <= 128 ||
+			gVirtualDrive[disk].TrackSize > sizeof(TransferBuffer)) return 1;
 		gVirtualDrive[disk].Sides = 2-((HeaderBlock[4] & 16 )>>4);
 	break;
 
@@ -720,6 +742,20 @@ void PingFdc()
 		return;
 	
 	ExecTimeWaiter=1;
+	// Completing a fully transferred sector/address/track is not a missed
+	// byte. Finish at the next heartbeat without setting LOSTDATA.
+	if (TransferBufferSize > 0 && TransferBufferIndex >= TransferBufferSize)
+	{
+		switch (CurrentCommand)
+		{
+		case READSECTOR: case READSECTORM: case READADDRESS: case READTRACK:
+			GetBytefromDisk();
+			return;
+		case WRITESECTOR: case WRITESECTORM: case WRITETRACK:
+			WriteBytetoDisk(0);
+			return;
+		}
+	}
 	IOWaiter++;
 
 	switch (CurrentCommand)
@@ -1014,7 +1050,7 @@ unsigned char GetBytefromSector ()
 	if (TransferBufferIndex < TransferBufferSize)
 	{
 		RetVal=TransferBuffer[TransferBufferIndex++];
-		StatusReg= BUSY | DRQ;
+		StatusReg= TransferBufferIndex >= TransferBufferSize ? BUSY : BUSY | DRQ;
 		IOWaiter=0;
 //		WriteLog("Transfering 1 Byte",0);
 	}
@@ -1077,7 +1113,7 @@ unsigned char GetBytefromAddress ()
 	if (TransferBufferIndex < TransferBufferSize)
 	{
 		RetVal=TransferBuffer[TransferBufferIndex++];
-		StatusReg= BUSY | DRQ;
+		StatusReg= TransferBufferIndex >= TransferBufferSize ? BUSY : BUSY | DRQ;
 		IOWaiter=0;
 	}
 	else
@@ -1113,7 +1149,7 @@ unsigned char GetBytefromTrack ()
 	if (TransferBufferIndex < TransferBufferSize)
 	{
 		RetVal=TransferBuffer[TransferBufferIndex++];
-		StatusReg= BUSY | DRQ;
+		StatusReg= TransferBufferIndex >= TransferBufferSize ? BUSY : BUSY | DRQ;
 		IOWaiter=0;
 	}
 	else
@@ -1178,12 +1214,16 @@ unsigned char WriteBytetoSector (unsigned char Tmp)
 
 	if (TransferBufferIndex>=TransferBufferSize)
 	{
-		RetVal=WriteSector(Side,gVirtualDrive[CurrentDisk].HeadPosition,SectorReg,TransferBuffer,TransferBufferSize);
 		StatusReg=READY;
-		if ((RetVal != static_cast<long>(TransferBufferSize)) || (LostDataFlag==1))
-			StatusReg=LOSTDATA;
 		if (gVirtualDrive[CurrentDisk].WriteProtect != 0)
 			StatusReg=WRITEPROTECT | RECNOTFOUND;
+		else if (LostDataFlag == 1)
+			StatusReg=LOSTDATA; // never commit a timeout-filled sector
+		else
+		{
+			RetVal=WriteSector(Side,gVirtualDrive[CurrentDisk].HeadPosition,SectorReg,TransferBuffer,TransferBufferSize);
+			if (RetVal != TransferBufferSize) StatusReg=LOSTDATA;
+		}
 		CommandDone();	
 		LostDataFlag=0;
 		SectorReg++;
@@ -1191,7 +1231,7 @@ unsigned char WriteBytetoSector (unsigned char Tmp)
 	else
 	{
 		TransferBuffer[TransferBufferIndex++]=Tmp;
-		StatusReg= BUSY | DRQ;
+		StatusReg= TransferBufferIndex >= TransferBufferSize ? BUSY : BUSY | DRQ;
 		IOWaiter=0;
 	}
 	return 0;
@@ -1218,7 +1258,7 @@ unsigned char WriteBytetoTrack (unsigned char Tmp)
 	else
 	{
 		TransferBuffer[TransferBufferIndex++]=Tmp;
-		StatusReg= BUSY | DRQ;
+		StatusReg= TransferBufferIndex >= TransferBufferSize ? BUSY : BUSY | DRQ;
 		IOWaiter=0;
 	}
 	return 0;
@@ -1458,6 +1498,12 @@ void ResetController()
 
 	CurrentCommand = IDLE;
 	StatusReg = READY;
+	DataReg = TrackReg = SectorReg = ControlReg = 0;
+	DecodeControlReg(0);
+	StepDirection = 1;
+	HeadLoad = TrackVerify = StepTimeMS = SideCompare = SideCompareEnable = Delay15ms = 0;
+	IndexPulse = 0;
+	DirtyDisk = true;
 	TransferBufferIndex = 0;
 	TransferBufferSize = 0;
 	IOWaiter = 0;
