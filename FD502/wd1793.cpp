@@ -96,6 +96,7 @@ static unsigned char SideCompareEnable=0;
 static unsigned char Delay15ms=0;
 static unsigned char StepDirection=1;
 static unsigned char IndexPulse;
+static bool IndexStatus = true; // type-I/force-interrupt status, not data DRQ
 static unsigned char TurboMode=0;
 static unsigned char CyclestoSettle=SETTLETIME;
 static unsigned char CyclesperStep=STEPTIME;
@@ -136,10 +137,11 @@ unsigned char disk_io_read(unsigned char port)
 			break;
 
 		case 0x4B:						//Reading data from disk
-			if (CurrentCommand==IDLE)
-				temp=DataReg;
-			else
+			if (MotorOn && (CurrentCommand == READSECTOR || CurrentCommand == READSECTORM ||
+				CurrentCommand == READADDRESS || CurrentCommand == READTRACK))
 				temp=GetBytefromDisk();
+			else
+				temp=DataReg;
 			break;
 
 		case 0x40:	//Control Register can't be read
@@ -160,17 +162,18 @@ void disk_io_write(unsigned char data,unsigned char port)
 	break;
 
 	case	0x49:
-		TrackReg=data;
+		if (CurrentCommand == IDLE) TrackReg=data;
 	break;
 
 	case	0x4A:
-		SectorReg=data;
+		if (CurrentCommand == IDLE) SectorReg=data;
 	break;
 
 	case	0x4B:	//Writing Data to disk
 		if (CurrentCommand==IDLE)
 			DataReg=data;
-		else
+		else if (MotorOn && (CurrentCommand == WRITESECTOR ||
+			CurrentCommand == WRITESECTORM || CurrentCommand == WRITETRACK))
 			WriteBytetoDisk(data);
 	break;
 			
@@ -196,52 +199,44 @@ void disk_io_write(unsigned char data,unsigned char port)
 ****************************************************************/
 void DecodeControlReg(unsigned char Tmp)
 {
+	unsigned char nextDisk = NONE;
+	unsigned char nextSide = (Tmp & SIDESELECT) ? 1 : 0;
+	if (Tmp & CTRL_DRIVE0) nextDisk = 0;
+	if (Tmp & CTRL_DRIVE1) nextDisk = 1;
+	if (Tmp & CTRL_DRIVE2) nextDisk = 2;
+	if (nextSide && nextDisk == NONE)
+	{
+		nextDisk = 3;
+		nextSide = 0;
+	}
+	const bool nextMotor = (Tmp & CTRL_MOTOR_EN) != 0;
+
+	// Brian Holman's VCC Plus 3.9 device design guards buffered transfers
+	// against drive/side changes. Also abort when the motor is stopped:
+	// otherwise the idle-gated AutoSequence queue can stall indefinitely.
+	// A complete buffered write may not be redirected into another image.
+	if (CurrentCommand != IDLE &&
+		(nextDisk != CurrentDisk || nextSide != Side || !nextMotor))
+	{
+		StatusReg = RECNOTFOUND;
+		CommandDone();
+		TransferBufferIndex = 0;
+		IOWaiter = 0;
+		LostDataFlag = 0;
+	}
 
 	KBLeds=0;
-	MotorOn=0;
-	CurrentDisk=NONE;
-	Side=0;
-	InteruptEnable=0;
-	HaltEnable=0;
-
-	if (Tmp & CTRL_DRIVE0)
-	{
-		CurrentDisk=0;
-	}
-	if (Tmp & CTRL_DRIVE1)
-	{
-		CurrentDisk=1;
-	}
-	if (Tmp & CTRL_DRIVE2)
-	{
-		CurrentDisk=2;
-	}
-	if (Tmp & SIDESELECT)	//DRIVE3 Select in "all single sided" systems
-		Side=1;
-	if (Tmp & CTRL_MOTOR_EN)
-	{
-		MotorOn=1;
-		if ( gVirtualDrive[CurrentDisk].ImageType == RAW)
-			DeviceIoControl(gVirtualDrive[CurrentDisk].FileHandle, IOCTL_FD_MOTOR_ON, nullptr, 0, nullptr, 0, &dwRet, nullptr);
-	}
-
-	if ( (Side==1) & (CurrentDisk==NONE) )
-	{
-		CurrentDisk=3;
-		Side=0;
-	}
-	if ( !(Tmp & CTRL_MOTOR_EN))	//Turning off the drive makes the disk dirty
-		DirtyDisk=true;
-
-	if (LastDisk != CurrentDisk)	//If we switch from reading one Physical disk to another we need to invalidate the cache
-		DirtyDisk=true;
+	MotorOn=nextMotor;
+	CurrentDisk=nextDisk;
+	Side=nextSide;
+	InteruptEnable=!!(Tmp & CTRL_DENSITY);
+	HaltEnable=!!(Tmp & CTRL_HALT_FLAG);
+	if (MotorOn && gVirtualDrive[CurrentDisk].ImageType == RAW &&
+		gVirtualDrive[CurrentDisk].FileHandle != nullptr)
+		DeviceIoControl(gVirtualDrive[CurrentDisk].FileHandle, IOCTL_FD_MOTOR_ON,
+			nullptr, 0, nullptr, 0, &dwRet, nullptr);
+	if (!MotorOn || LastDisk != CurrentDisk) DirtyDisk=true;
 	LastDisk=CurrentDisk;
-	if (Tmp & CTRL_DENSITY)	//Strange, Density and Interupt enable flag
-		InteruptEnable=1;
-	if (Tmp & CTRL_HALT_FLAG)
-		HaltEnable=1;
-
-	return;
 }
 
 int mount_disk_image(const char *filename,unsigned char drive)
@@ -714,21 +709,13 @@ long ReadTrack (	unsigned char Side,		//0 or 1
 //This gets called at the end of every scan line so the controller has acurate timing.
 void PingFdc()
 {
-	static char wobble=0;
 	if (MotorOn==0)
 		return;
-	IndexCounter++;
-	if (IndexCounter> ((INDEXTIME-30)+wobble))
-		IndexPulse=1;
-	if (IndexCounter > (INDEXTIME+wobble))
-	{
-		IndexPulse=0;
-		IndexCounter=0;
-		wobble=rand();
-		wobble/=4;
-	}
+	// Deterministic index cadence in the existing scanline timebase.
+	IndexCounter = (IndexCounter + 1) % INDEXTIME;
+	IndexPulse = IndexCounter > INDEXTIME - 30;
 
-	if ( ((CurrentCommand<=7) | (CurrentCommand==IDLE)) & (gVirtualDrive[CurrentDisk].FileHandle!=nullptr) )
+	if (IndexStatus && gVirtualDrive[CurrentDisk].FileHandle!=nullptr)
 	{
 		if (IndexPulse  )
 			StatusReg|=INDEXPULSE;
@@ -915,6 +902,27 @@ void DispatchCommand(unsigned char Tmp)
 	if ( (CurrentCommand !=IDLE) & (Command != 13) )
 		return;
 	CurrentCommand=Command;
+	IndexStatus = Command <= 7 || Command == FORCEINTERUPT;
+	LostDataFlag = 0;
+	TransferBufferIndex = 0;
+	TransferBufferSize = 0;
+	IOWaiter = 0;
+	if (Command >= READSECTOR && Command != FORCEINTERUPT)
+	{
+		if (gVirtualDrive[CurrentDisk].FileHandle == nullptr)
+		{
+			StatusReg = RECNOTFOUND;
+			CommandDone();
+			return;
+		}
+		if ((Command == WRITESECTOR || Command == WRITESECTORM || Command == WRITETRACK)
+			&& gVirtualDrive[CurrentDisk].WriteProtect != 0)
+		{
+			StatusReg = WRITEPROTECT | RECNOTFOUND;
+			CommandDone();
+			return;
+		}
+	}
 	switch (Command)
 	{
 		case RESTORE:	
@@ -1503,6 +1511,7 @@ void ResetController()
 	StepDirection = 1;
 	HeadLoad = TrackVerify = StepTimeMS = SideCompare = SideCompareEnable = Delay15ms = 0;
 	IndexPulse = 0;
+	IndexStatus = true;
 	DirtyDisk = true;
 	TransferBufferIndex = 0;
 	TransferBufferSize = 0;

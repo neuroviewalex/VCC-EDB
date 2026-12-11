@@ -93,6 +93,18 @@ with tempfile.TemporaryDirectory(prefix='vcc-edb-test-') as temp:
         assert bytes(read_port(0x4b) for _ in range(256)) == bytes([0x31])*256
         heartbeat()
         assert (peek(3), peek(1)) == (2, 2)
+        # An abandoned partial write must not hold the playlist BUSY or
+        # leak buffered bytes into the next mounted disk.
+        write_port(0x49, 0); write_port(0x4a, 1); write_port(0x48, 0xa0)
+        for _ in range(32): write_port(0x4b, 0xee)
+        poke(1, BASE); heartbeat()
+        assert (peek(3), peek(1)) == (1, 2)
+        write_port(0x40, 0) # motor off / deselect
+        heartbeat()
+        assert (peek(3), peek(1)) == (2, 1)
+        assert sector() == bytes([0x31])*256
+        request(2, 2, 2)
+        assert sector() == bytes([0x42])*256
         # A complete sector write finishes without an extra guest byte.
         write_port(0x49, 0); write_port(0x4a, 1); write_port(0x48, 0xa0)
         for _ in range(256): write_port(0x4b, 0x73)
