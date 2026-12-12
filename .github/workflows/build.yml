@@ -120,6 +120,11 @@ jobs:
           ref: b3148f290f3ac1414d69bcb97a940f79b5012c95
           path: pinned-edb-disks
           persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /EDB_v15_512k_boot.dsk
+            /EDB_v15_512k_tools.dsk
+            /EDB_v15_512k_bench.dsk
       - name: Verify EXE version and package EDB companions
         shell: pwsh
         run: |
