@@ -191,6 +191,15 @@ static int RunEdbQualification(const char* report)
 		store(0x7f02,0xed);
 		code({0xfc,0x7f,0x05,0xfd,0x62,0x00},2); // LDD/STD
 		check(MemRead16(0x6200)==0xed01,"guest word read of AutoSequence signature/version");
+		MemWrite8(0x86,0x7f05); MemWrite8(0x39,0x7f06);
+		MemWrite8(0x12,0x7f07);
+		CPUForcePC(0x7f05); CPUExec(1);
+		check(CPUGetState().PC==0x7f07,"opcode and operand fetch bypass active AutoSequence");
+		CPUExec(1);
+		check(CPUGetState().PC==0x7f08,"opcode fetch at end of overlay reads underlying RAM");
+		// Execute a subsequent normal instruction to prove immediate data.
+		code({0xb7,0x62,0x03},1);
+		check(MemRead8(0x6203)==0x39,"immediate operand fetch reads RAM, not protocol version");
 		// Exercise the actual host->MPI->FD502 watch path from CPU stores.
 		for(unsigned entry=1;entry<=2;++entry) {
 			store(0x7f00,static_cast<unsigned char>(entry));

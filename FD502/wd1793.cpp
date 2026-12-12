@@ -43,6 +43,8 @@ This file is part of VCC (Virtual Color Computer).
 #include "wd1793.h"
 #include "diskidentity.h"
 #include <utility>
+#include <vector>
+#include <algorithm>
 #include "fd502.h"
 #include "fdrawcmd.h"	// http://simonowen.com/fdrawcmd/
 /****************Fuction Protos for this Module************/
@@ -486,8 +488,9 @@ long ReadSector (unsigned char Side,	//0 or 1
 			Result=SetFilePointer(gVirtualDrive[CurrentDisk].FileHandle,FileOffset,nullptr,FILE_BEGIN);
 
 			//Need to read the entire track due to the emulation of interleave on these images
-			ReadFile(gVirtualDrive[CurrentDisk].FileHandle,TempBuffer,gVirtualDrive[CurrentDisk].TrackSize,&BytesRead,nullptr);
-			if (BytesRead!=gVirtualDrive[CurrentDisk].TrackSize) //DMK can't be short the image is corupt
+			if (Result==INVALID_SET_FILE_POINTER ||
+				!ReadFile(gVirtualDrive[CurrentDisk].FileHandle,TempBuffer,gVirtualDrive[CurrentDisk].TrackSize,&BytesRead,nullptr) ||
+				BytesRead!=gVirtualDrive[CurrentDisk].TrackSize) //DMK can't be short the image is corupt
 				return 0;
 			CurrentSector.Sector=Sector;
 			if (GetSectorInfo (&CurrentSector,TempBuffer)==0)
@@ -567,8 +570,9 @@ long WriteSector (	unsigned char Side,		//0 or 1
 			FileOffset= gVirtualDrive[CurrentDisk].HeaderSize + ( (Track * gVirtualDrive[CurrentDisk].Sides * gVirtualDrive[CurrentDisk].TrackSize)+ (Side * gVirtualDrive[CurrentDisk].TrackSize));
 			Result=SetFilePointer(gVirtualDrive[CurrentDisk].FileHandle,FileOffset,nullptr,FILE_BEGIN);
 			//Need to read the entire track due to the emulation of interleave on these images			
-			ReadFile(gVirtualDrive[CurrentDisk].FileHandle,TempBuffer,gVirtualDrive[CurrentDisk].TrackSize,&BytesRead,nullptr);
-			if (BytesRead!=gVirtualDrive[CurrentDisk].TrackSize)
+			if (Result==INVALID_SET_FILE_POINTER ||
+				!ReadFile(gVirtualDrive[CurrentDisk].FileHandle,TempBuffer,gVirtualDrive[CurrentDisk].TrackSize,&BytesRead,nullptr) ||
+				BytesRead!=gVirtualDrive[CurrentDisk].TrackSize)
 				return 0;
 
 			CurrentSector.Sector=Sector;
@@ -612,104 +616,84 @@ long WriteSector (	unsigned char Side,		//0 or 1
 	return 0;
 }
 
-long WriteTrack (	unsigned char Side,		//0 or 1
-					unsigned char Track,	//0 to 255 "REAL" values are 1 to 80
-					unsigned char /*Dummy*/,	//Sector Value unused
-					const unsigned char *WriteBuffer)
+// Prevalidate a complete track before writing any sector-image bytes.
+long WriteTrack(unsigned char Side,unsigned char Track,unsigned char,
+                const unsigned char* stream)
 {
-	unsigned char xTrack=0,xSide=0,xSector=0,xLenth=0;
-	unsigned short BufferIndex=0,WriteIndex=0,IdamIndex=0;
-	unsigned long FileOffset=0,Result=0,BytesWritten=0;
-	unsigned char *TempBuffer=nullptr;
-	unsigned char TempChar=0;
-	unsigned short Crc=0,DataBlockPointer=0,Seed=0;	
-
-	if (gVirtualDrive[CurrentDisk].FileHandle==nullptr)
-		return 0;
-		
-	switch (gVirtualDrive[CurrentDisk].ImageType)
-	{
-		case JVC:
-		case VDK:
-		case OS9:
-			for (BufferIndex=0;BufferIndex<6272;BufferIndex++)
-			{
-				if ( WriteBuffer[BufferIndex]== 0xFE) //Look for ID.A.M.
-				{
-					xTrack=WriteBuffer[BufferIndex+1];
-					xSide=WriteBuffer[BufferIndex+2];
-					xSector=WriteBuffer[BufferIndex+3];
-					xLenth=WriteBuffer[BufferIndex+4];
-					BufferIndex+=6;
-				}
-
-				if ( WriteBuffer[BufferIndex]== 0xFB)	//Look for D.A.M.
-				{
-					BufferIndex++;
-					FileOffset= gVirtualDrive[CurrentDisk].HeaderSize + ( (Track * gVirtualDrive[CurrentDisk].Sides * gVirtualDrive[CurrentDisk].TrackSize)+ (Side * gVirtualDrive[CurrentDisk].TrackSize) + (BytesperSector[gVirtualDrive[CurrentDisk].SectorSize] * (xSector - 1) ) ) ;
-					Result=SetFilePointer(gVirtualDrive[CurrentDisk].FileHandle,FileOffset,nullptr,FILE_BEGIN);
-					WriteFile(gVirtualDrive[CurrentDisk].FileHandle,&WriteBuffer[BufferIndex],BytesperSector[gVirtualDrive[CurrentDisk].SectorSize],&BytesWritten,nullptr);				
-					BufferIndex+=BytesperSector[gVirtualDrive[CurrentDisk].SectorSize];
-				}
-			}
-		break;
-
-		case DMK:
-			BufferIndex=128;	//Index to cooked buffer
-			WriteIndex=0;		// Index to raw Buffer
-
-			TempBuffer=(unsigned char *)malloc(gVirtualDrive[CurrentDisk].TrackSize);
-			memset(TempBuffer,0,gVirtualDrive[CurrentDisk].TrackSize);
-			while (BufferIndex < gVirtualDrive[CurrentDisk].TrackSize)
-			{
-				TempChar=WriteBuffer[WriteIndex++];
-				if (TempChar == 0xF7)			//This is working now
-				{
-					Crc = ccitt_crc16(Seed, &TempBuffer[DataBlockPointer],BufferIndex - DataBlockPointer );
-					TempBuffer[BufferIndex++]= (Crc >>8);
-					TempBuffer[BufferIndex++]= (Crc & 0xFF);
-				}
-				else
-				{
-					TempBuffer[BufferIndex]=TempChar;
-					if (TempChar == 0xFE) //ID Address mark Build Track Header Pointers
-					{
-						TempBuffer[IdamIndex++]=  (BufferIndex & 0xFF);
-						TempBuffer[IdamIndex++]= 0x80 |(BufferIndex>>8);
-					}
-					if (TempChar == 0xFB)	//data Address Marker
-					{
-						DataBlockPointer = BufferIndex+1;
-						Seed = 0xE295;
-					}
-					if (TempChar == 0xFE)	//ID address marker
-					{
-						DataBlockPointer = BufferIndex;
-						Seed = 0xCDB4;
-					}
-					
-					if (TempChar == 0xF5)
-						TempBuffer[BufferIndex]=0xA1;
-					if (TempChar == 0xF6)
-						TempBuffer[BufferIndex]=0xC2;
-					BufferIndex++;
-				}	
-			}
-
-			FileOffset= gVirtualDrive[CurrentDisk].HeaderSize + ( (Track * gVirtualDrive[CurrentDisk].Sides * gVirtualDrive[CurrentDisk].TrackSize)+ (Side * gVirtualDrive[CurrentDisk].TrackSize)  ) ;
-			Result=SetFilePointer(gVirtualDrive[CurrentDisk].FileHandle,FileOffset,nullptr,FILE_BEGIN);
-			WriteFile(gVirtualDrive[CurrentDisk].FileHandle,TempBuffer,gVirtualDrive[CurrentDisk].TrackSize,&BytesWritten,nullptr);				
-			free(TempBuffer);
-		break;
-
-
-		case RAW:
-			DirtyDisk=true;
-			DeviceIoControl(gVirtualDrive[CurrentDisk].FileHandle , IOCTL_FDCMD_SEEK, &Track, sizeof(Track), nullptr, 0, &dwRet, nullptr);
-			return(FormatTrack (gVirtualDrive[CurrentDisk].FileHandle , Track , Side, WriteBuffer[100] )); //KLUDGE!
-	}
-	
-	return BytesWritten;
+    constexpr unsigned streamSize=6272;
+    auto& disk=gVirtualDrive[CurrentDisk];
+    if (!fdidentity::valid(disk.FileHandle) || disk.WriteProtect ||
+        Side>=disk.Sides || Track!=disk.HeadPosition) return 0;
+    if (disk.ImageType==RAW) {
+        DirtyDisk=true;
+        if (!DeviceIoControl(disk.FileHandle,IOCTL_FDCMD_SEEK,&Track,sizeof(Track),
+            nullptr,0,&dwRet,nullptr)) return 0;
+        return FormatTrack(disk.FileHandle,Track,Side,stream[100]);
+    }
+    if (!disk.TrackSize || disk.TrackSize>sizeof(TransferBuffer)) return 0;
+    std::vector<unsigned char> cooked(disk.TrackSize,0);
+    if (disk.ImageType==JVC || disk.ImageType==VDK || disk.ImageType==OS9) {
+        if (disk.SectorSize>3 || !disk.Sectors) return 0;
+        const unsigned len=BytesperSector[disk.SectorSize];
+        if (disk.Sectors*len!=disk.TrackSize) return 0;
+        std::vector<bool> seen(disk.Sectors,false);
+        unsigned count=0;
+        int sector=-1;
+        for(unsigned i=0;i<streamSize;) {
+            const auto marker=stream[i++];
+            if (marker==0xfe) {
+                if (sector>=0 || i+4>streamSize) return 0;
+                const unsigned tr=stream[i++],sd=stream[i++],id=stream[i++],size=stream[i++];
+                if (tr!=Track || sd!=Side || size!=disk.SectorSize ||
+                    id<disk.FirstSector || id-disk.FirstSector>=disk.Sectors) return 0;
+                sector=static_cast<int>(id-disk.FirstSector);
+                if (seen[sector] || i>=streamSize) return 0;
+                i+=stream[i]==0xf7 ? 1 : 2;
+            } else if (marker==0xfb || marker==0xf8) {
+                if (sector<0 || i+len>streamSize) return 0;
+                std::copy_n(stream+i,len,cooked.begin()+sector*len);
+                i+=len;
+                if (i>=streamSize) return 0;
+                i+=stream[i]==0xf7 ? 1 : 2;
+                if (i>streamSize) return 0;
+                seen[sector]=true; ++count; sector=-1;
+            }
+        }
+        if (sector>=0 || count!=disk.Sectors) return 0;
+    } else if (disk.ImageType==DMK) {
+        if (disk.TrackSize<=128) return 0;
+        unsigned pos=128, idam=0, dataStart=0, seed=0;
+        bool haveMark=false;
+        for(unsigned i=0;pos<disk.TrackSize && i<streamSize;++i) {
+            const unsigned char c=stream[i];
+            if (c==0xf7) {
+                if (!haveMark || dataStart>pos || pos+2>disk.TrackSize) return 0;
+                const auto crc=ccitt_crc16(static_cast<unsigned short>(seed),
+                    cooked.data()+dataStart,static_cast<unsigned short>(pos-dataStart));
+                cooked[pos++]=static_cast<unsigned char>(crc>>8);
+                cooked[pos++]=static_cast<unsigned char>(crc);
+                haveMark=false;
+            } else {
+                if (c==0xfe) {
+                    if (idam+2>128 || pos>0x3fff) return 0;
+                    cooked[idam++]=static_cast<unsigned char>(pos);
+                    cooked[idam++]=static_cast<unsigned char>(0x80|(pos>>8));
+                    dataStart=pos; seed=0xcdb4; haveMark=true;
+                } else if (c==0xfb || c==0xf8) {
+                    dataStart=pos+1; seed=0xe295; haveMark=true;
+                }
+                cooked[pos++]=c==0xf5?0xa1:c==0xf6?0xc2:c;
+            }
+        }
+        if (pos!=disk.TrackSize || !idam) return 0;
+    } else return 0;
+    const DWORD offset=disk.HeaderSize+
+        (static_cast<DWORD>(Track)*disk.Sides+Side)*disk.TrackSize;
+    DWORD written=0;
+    if (SetFilePointer(disk.FileHandle,offset,nullptr,FILE_BEGIN)==INVALID_SET_FILE_POINTER ||
+        !WriteFile(disk.FileHandle,cooked.data(),disk.TrackSize,&written,nullptr) ||
+        written!=disk.TrackSize) return 0;
+    return written;
 }
 
 long ReadTrack (	unsigned char Side,		//0 or 1
@@ -1241,7 +1225,7 @@ unsigned char WriteBytetoSector (unsigned char Tmp)
 				}
 			break;
 
-			case DMK:
+			case DMK: {
 				FileOffset= gVirtualDrive[CurrentDisk].HeaderSize + ( (gVirtualDrive[CurrentDisk].HeadPosition * gVirtualDrive[CurrentDisk].Sides * gVirtualDrive[CurrentDisk].TrackSize)+ (Side * gVirtualDrive[CurrentDisk].TrackSize));
 				Result=SetFilePointer(gVirtualDrive[CurrentDisk].FileHandle,FileOffset,nullptr,FILE_BEGIN);
 				const bool readOk=Result!=INVALID_SET_FILE_POINTER &&
@@ -1257,6 +1241,7 @@ unsigned char WriteBytetoSector (unsigned char Tmp)
 				TransferBufferSize = CurrentSector.Lenth;
 			break;
 
+			}
 			case RAW:
 				TransferBufferSize = 256;
 			break;

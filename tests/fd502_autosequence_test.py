@@ -132,6 +132,14 @@ with tempfile.TemporaryDirectory(prefix='vcc-edb-test-') as temp:
             write_port(0x4b,0xee); heartbeat()
             assert read_port(0x48)&0x10, ("invalid sector write",invalid)
         assert sector()==bytes([0x42])*256
+        # Full malformed track: valid first sector must not be written.
+        write_port(0x49,0); write_port(0x4a,1); write_port(0x48,0xf0)
+        malformed=bytes([0xfe,0,0,1,1,0xf7,0xfb])+bytes([0x99])*256+bytes([0xf7])
+        malformed+=bytes([0xfe,0,0,19,1,0xf7])
+        for value in malformed.ljust(6272,b'\x4e'): write_port(0x4b,value)
+        heartbeat()
+        assert read_port(0x48)&4, "malformed format must fail"
+        assert sector()==bytes([0x42])*256
         # A complete sector write finishes without an extra guest byte.
         write_port(0x49, 0); write_port(0x4a, 1); write_port(0x48, 0xa0)
         for _ in range(256): write_port(0x4b, 0x73)

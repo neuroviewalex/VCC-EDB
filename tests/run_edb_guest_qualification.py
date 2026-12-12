@@ -21,7 +21,7 @@ def run(root, name, entries, mounted=(), boot=False, ram=3, seed=1, bench=2):
     text = "[Audio]\nRate=0\n[Memory]\nRamSize=3\n[CPU]\nCpuType=1\n[Qualification]\nBoot=" + str(int(boot)) + "\n"
     text += f"RamConfig={ram}\nSeedIndex={seed}\nBenchIndex={bench}\n"
     text += "[FD-502]\n" + "".join(f"Disk#{i}={p}\n" for i,p in enumerate(mounted) if p is not None)
-    text += "[FD-502 AutoSequence]\nMemoryAddress=32512\nWrap=1\nCurrentEntry=0\n"
+    text += f"[FD-502 AutoSequence]\nMemoryAddress=32512\nWrap=1\nCurrentEntry={seed if boot else 0}\n"
     text += f"PlaylistCount={len(entries)}\n" + "".join(f"Entry{i+1:03}={p}\n" for i,p in enumerate(entries))
     ini.write_text(text, encoding="ascii")
     try:
@@ -58,7 +58,7 @@ with tempfile.TemporaryDirectory(prefix="edb-guest-") as tmp:
     # Independent disposable copies for each configuration. The large
     # playlist makes the accidental $66/$7E commands valid indices.
     run(root,"release-boot-8mib",[seed,root/"bench.dsk"]+extras,
-        [root/"boot.dsk",root/"tools.dsk",None,seed],True)
+        [root/"boot.dsk",root/"tools.dsk"],True)
     other = root/"release-512k"
     other.mkdir()
     for name in hashes:
@@ -70,4 +70,4 @@ with tempfile.TemporaryDirectory(prefix="edb-guest-") as tmp:
     seed512=other/"playlist-tools.dsk"
     seed512.write_bytes((other/"tools.dsk").read_bytes())
     run(other,"release-boot-512k-reversed",[other/"bench.dsk",seed512]+extras,
-        [other/"boot.dsk",other/"tools.dsk",None,seed512],True,ram=1,seed=2,bench=1)
+        [other/"boot.dsk",other/"tools.dsk"],True,ram=1,seed=2,bench=1)

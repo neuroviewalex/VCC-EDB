@@ -33,6 +33,15 @@ This file is part of VCC (Virtual Color Computer).
 // Implicit CPU stack traffic accesses underlying RAM, not AutoSequence registers.
 static inline unsigned char ReadStack8(unsigned short address) { return MemRead8(address); }
 static inline void WriteStack8(unsigned char data, unsigned short address) { MemWrite8(data, address); }
+static inline unsigned char Fetch8(unsigned short address) { return MemRead8(address); }
+static inline unsigned short Fetch16(unsigned short address) {
+    const auto hi=Fetch8(address);
+    return static_cast<unsigned short>((hi<<8)|Fetch8(static_cast<unsigned short>(address+1)));
+}
+static inline unsigned long Fetch32(unsigned short address) {
+    const auto hi=Fetch16(address);
+    return (static_cast<unsigned long>(hi)<<16)|Fetch16(static_cast<unsigned short>(address+2));
+}
 #define MemRead8 CpuMemRead8
 #define MemRead16 CpuMemRead16
 #define MemWrite8 CpuMemWrite8
@@ -52,9 +61,9 @@ static inline void WriteStack8(unsigned char data, unsigned short address) { Mem
 #define OVERFLOW16(c,a,b,r) c ^ (((a^b^r)>>15)&1)
 #define ZTEST(r) !r
 
-#define DPADDRESS(r) (dp.Reg |MemRead8(r))
-#define IMMADDRESS(r) MemRead16(r)
-#define INDADDRESS(r) CalculateEA(MemRead8(r))
+#define DPADDRESS(r) (dp.Reg |Fetch8(r))
+#define IMMADDRESS(r) Fetch16(r)
+#define INDADDRESS(r) CalculateEA(Fetch8(r))
 
 #define M65		0
 #define M64		1
@@ -380,7 +389,7 @@ void Neg_D()
 
 void Oim_D()
 {//1 6309
-	postbyte=MemRead8(PC_REG++);
+	postbyte=Fetch8(PC_REG++);
 	temp16 = DPADDRESS(PC_REG++);
 	postbyte|= MemRead8(temp16);
 	MemWrite8(postbyte,temp16);
@@ -392,7 +401,7 @@ void Oim_D()
 
 void Aim_D()
 {//2 Phase 2 6309
-	postbyte=MemRead8(PC_REG++);
+	postbyte=Fetch8(PC_REG++);
 	temp16 = DPADDRESS(PC_REG++);
 	postbyte&= MemRead8(temp16);
 	MemWrite8(postbyte,temp16);
@@ -429,7 +438,7 @@ void Lsr_D()
 
 void Eim_D()
 { //05 6309 Untested
-	postbyte=MemRead8(PC_REG++);
+	postbyte=Fetch8(PC_REG++);
 	temp16 = DPADDRESS(PC_REG++);
 	postbyte^= MemRead8(temp16);
 	MemWrite8(postbyte,temp16);
@@ -504,7 +513,7 @@ void Dec_D()
 
 void Tim_D()
 {	//B 6309 Untested wcreate
-	postbyte=MemRead8(PC_REG++);
+	postbyte=Fetch8(PC_REG++);
 	temp8=MemRead8(DPADDRESS(PC_REG++));
 	postbyte&=temp8;
 	cc[N] = NTEST8(postbyte);
@@ -535,7 +544,7 @@ void Tst_D()
 
 void Jmp_D()
 {	//E
-	PC_REG = dp.Reg | MemRead8(PC_REG);
+	PC_REG = dp.Reg | Fetch8(PC_REG);
 	CycleCounter+=NatEmuCycles32;
 }
 
@@ -727,7 +736,7 @@ void Addr()
 { //1030 6309 - WallyZ 2019
 	unsigned char dest8, source8;
 	unsigned short dest16, source16;
-	temp8 = MemRead8(PC_REG++);
+	temp8 = Fetch8(PC_REG++);
 	Source = temp8 >> 4;
 	Dest = temp8 & 15;
 
@@ -798,7 +807,7 @@ void Adcr()
 { //1031 6309 - WallyZ 2019
 	unsigned char dest8, source8;
 	unsigned short dest16, source16;
-	temp8 = MemRead8(PC_REG++);
+	temp8 = Fetch8(PC_REG++);
 	Source = temp8 >> 4;
 	Dest = temp8 & 15;
 
@@ -866,7 +875,7 @@ void Subr()
 { //1032 6309 - WallyZ 2019
 	unsigned char dest8, source8;
 	unsigned short dest16, source16;
-	temp8 = MemRead8(PC_REG++);
+	temp8 = Fetch8(PC_REG++);
 	Source = temp8 >> 4;
 	Dest = temp8 & 15;
 
@@ -935,7 +944,7 @@ void Sbcr()
 { //1033 6309 - WallyZ 2019
 	unsigned char dest8, source8;
 	unsigned short dest16, source16;
-	temp8 = MemRead8(PC_REG++);
+	temp8 = Fetch8(PC_REG++);
 	Source = temp8 >> 4;
 	Dest = temp8 & 15;
 
@@ -1004,7 +1013,7 @@ void Andr()
 { //1034 6309 - WallyZ 2019
 	unsigned char dest8, source8;
 	unsigned short dest16, source16;
-	temp8 = MemRead8(PC_REG++);
+	temp8 = Fetch8(PC_REG++);
 	Source = temp8 >> 4;
 	Dest = temp8 & 15;
 
@@ -1070,7 +1079,7 @@ void Orr()
 { //1035 6309 - WallyZ 2019
 	unsigned char dest8, source8;
 	unsigned short dest16, source16;
-	temp8 = MemRead8(PC_REG++);
+	temp8 = Fetch8(PC_REG++);
 	Source = temp8 >> 4;
 	Dest = temp8 & 15;
 
@@ -1136,7 +1145,7 @@ void Eorr()
 { //1036 6309 - WallyZ 2019
 	unsigned char dest8, source8;
 	unsigned short dest16, source16;
-	temp8 = MemRead8(PC_REG++);
+	temp8 = Fetch8(PC_REG++);
 	Source = temp8 >> 4;
 	Dest = temp8 & 15;
 
@@ -1202,7 +1211,7 @@ void Cmpr()
 { //1037 6309 - WallyZ 2019
 	unsigned char dest8, source8;
 	unsigned short dest16, source16;
-	temp8 = MemRead8(PC_REG++);
+	temp8 = Fetch8(PC_REG++);
 	Source = temp8 >> 4;
 	Dest = temp8 & 15;
 
@@ -2247,7 +2256,7 @@ void Sts_E()
 
 void Band()
 { //1130 6309 untested
-	postbyte = MemRead8(PC_REG++);
+	postbyte = Fetch8(PC_REG++);
 	temp8 = MemRead8(DPADDRESS(PC_REG++));
 	Source = (postbyte >> 3) & 7;
 	Dest = postbyte & 7;
@@ -2278,7 +2287,7 @@ void Band()
 
 void Biand()
 { //1131 6309
-	postbyte = MemRead8(PC_REG++);
+	postbyte = Fetch8(PC_REG++);
 	temp8 = MemRead8(DPADDRESS(PC_REG++));
 	Source = (postbyte >> 3) & 7;
 	Dest = postbyte & 7;
@@ -2309,7 +2318,7 @@ void Biand()
 
 void Bor()
 { //1132 6309
-	postbyte = MemRead8(PC_REG++);
+	postbyte = Fetch8(PC_REG++);
 	temp8 = MemRead8(DPADDRESS(PC_REG++));
 	Source = (postbyte >> 3) & 7;
 	Dest = postbyte & 7;
@@ -2340,7 +2349,7 @@ void Bor()
 
 void Bior()
 { //1133 6309
-	postbyte = MemRead8(PC_REG++);
+	postbyte = Fetch8(PC_REG++);
 	temp8 = MemRead8(DPADDRESS(PC_REG++));
 	Source = (postbyte >> 3) & 7;
 	Dest = postbyte & 7;
@@ -2371,7 +2380,7 @@ void Bior()
 
 void Beor()
 { //1134 6309
-	postbyte = MemRead8(PC_REG++);
+	postbyte = Fetch8(PC_REG++);
 	temp8 = MemRead8(DPADDRESS(PC_REG++));
 	Source = (postbyte >> 3) & 7;
 	Dest = postbyte & 7;
@@ -2401,7 +2410,7 @@ void Beor()
 
 void Bieor()
 { //1135 6309
-	postbyte = MemRead8(PC_REG++);
+	postbyte = Fetch8(PC_REG++);
 	temp8 = MemRead8(DPADDRESS(PC_REG++));
 	Source = (postbyte >> 3) & 7;
 	Dest = postbyte & 7;
@@ -2431,7 +2440,7 @@ void Bieor()
 
 void Ldbt()
 { //1136 6309
-	postbyte = MemRead8(PC_REG++);
+	postbyte = Fetch8(PC_REG++);
 	temp8 = MemRead8(DPADDRESS(PC_REG++));
 	Source = (postbyte >> 3) & 7;
 	Dest = postbyte & 7;
@@ -2474,7 +2483,7 @@ void Ldbt()
 
 void Stbt()
 { //1137 6309
-	postbyte = MemRead8(PC_REG++);
+	postbyte = Fetch8(PC_REG++);
 	temp16 = DPADDRESS(PC_REG++);
 	temp8 = MemRead8(temp16);
 	Source = (postbyte >> 3) & 7;
@@ -2521,7 +2530,7 @@ void Tfm1()
 	}
 	DoingTFM = true;
 
-	postbyte=MemRead8(PC_REG);
+	postbyte=Fetch8(PC_REG);
 	Source=postbyte>>4;
 	Dest=postbyte&15;
 
@@ -2551,7 +2560,7 @@ void Tfm2()
 	}			
 	DoingTFM = true;
 
-	postbyte=MemRead8(PC_REG);
+	postbyte=Fetch8(PC_REG);
 	Source=postbyte>>4;
 	Dest=postbyte&15;
 
@@ -2582,7 +2591,7 @@ void Tfm3()
 	}			
 	DoingTFM = true;
 
-	postbyte = MemRead8(PC_REG);
+	postbyte = Fetch8(PC_REG);
 	Source = postbyte >> 4;
 	Dest = postbyte & 15;
 
@@ -2612,7 +2621,7 @@ void Tfm4()
 	}			
 	DoingTFM = true;
 
-	postbyte=MemRead8(PC_REG);
+	postbyte=Fetch8(PC_REG);
 	Source=postbyte>>4;
 	Dest=postbyte&15;
 
@@ -2632,7 +2641,7 @@ void Tfm4()
 
 void Bitmd_M()
 { //113C  6309
-	postbyte = MemRead8(PC_REG++) & 0xC0;
+	postbyte = Fetch8(PC_REG++) & 0xC0;
 	temp8 = getmd() & postbyte;
 	cc[Z] = ZTEST(temp8);
 	if (temp8 & 0x80) md[7] = 0;
@@ -2642,7 +2651,7 @@ void Bitmd_M()
 
 void Ldmd_M()
 { //113D DONE 6309
-	mdbits= MemRead8(PC_REG++)&0x03;
+	mdbits= Fetch8(PC_REG++)&0x03;
 	setmd(mdbits);
 	CycleCounter+=5;
 }
@@ -2766,7 +2775,7 @@ void Clrf_I()
 
 void Sube_M()
 { //1180 6309 Untested
-	postbyte=MemRead8(PC_REG++);
+	postbyte=Fetch8(PC_REG++);
 	temp16 = E_REG - postbyte;
 	cc[C] =(temp16 & 0x100)>>8; 
 	cc[V] = OVERFLOW8(cc[C],postbyte,temp16,E_REG);
@@ -2778,7 +2787,7 @@ void Sube_M()
 
 void Cmpe_M()
 { //1181 6309
-	postbyte=MemRead8(PC_REG++);
+	postbyte=Fetch8(PC_REG++);
 	temp8= E_REG-postbyte;
 	cc[C] = temp8 > E_REG;
 	cc[V] = OVERFLOW8(cc[C],postbyte,temp8,E_REG);
@@ -2801,7 +2810,7 @@ void Cmpu_M()
 
 void Lde_M()
 { //1186 6309
-	E_REG= MemRead8(PC_REG++);
+	E_REG= Fetch8(PC_REG++);
 	cc[Z] = ZTEST(E_REG);
 	cc[N] = NTEST8(E_REG);
 	cc[V] = 0;
@@ -2810,7 +2819,7 @@ void Lde_M()
 
 void Adde_M()
 { //118B 6309
-	postbyte=MemRead8(PC_REG++);
+	postbyte=Fetch8(PC_REG++);
 	temp16=E_REG+postbyte;
 	cc[C] =(temp16 & 0x100)>>8;
 	cc[H] = ((E_REG ^ postbyte ^ temp16) & 0x10)>>4;
@@ -2835,7 +2844,7 @@ void Cmps_M()
 
 void Divd_M()
 { //118D 6309
-	postbyte = MemRead8(PC_REG++);
+	postbyte = Fetch8(PC_REG++);
 
 	if (postbyte == 0)
 	{
@@ -2877,7 +2886,7 @@ void Divd_M()
 
 void Divq_M()
 { //118E 6309
-	postword = MemRead16(PC_REG);
+	postword = Fetch16(PC_REG);
 	PC_REG+=2;
 
 	if(postword == 0)
@@ -3447,7 +3456,7 @@ void Muld_E()
 
 void Subf_M()
 { //11C0 6309 Untested
-	postbyte=MemRead8(PC_REG++);
+	postbyte=Fetch8(PC_REG++);
 	temp16 = F_REG - postbyte;
 	cc[C] = (temp16 & 0x100)>>8; 
 	cc[V] = OVERFLOW8(cc[C],postbyte,temp16,F_REG);
@@ -3459,7 +3468,7 @@ void Subf_M()
 
 void Cmpf_M()
 { //11C1 6309
-	postbyte=MemRead8(PC_REG++);
+	postbyte=Fetch8(PC_REG++);
 	temp8= F_REG-postbyte;
 	cc[C] = temp8 > F_REG;
 	cc[V] = OVERFLOW8(cc[C],postbyte,temp8,F_REG);
@@ -3470,7 +3479,7 @@ void Cmpf_M()
 
 void Ldf_M()
 { //11C6 6309
-	F_REG= MemRead8(PC_REG++);
+	F_REG= Fetch8(PC_REG++);
 	cc[Z] = ZTEST(F_REG);
 	cc[N] = NTEST8(F_REG);
 	cc[V] = 0;
@@ -3479,7 +3488,7 @@ void Ldf_M()
 
 void Addf_M()
 { //11CB 6309 Untested
-	postbyte=MemRead8(PC_REG++);
+	postbyte=Fetch8(PC_REG++);
 	temp16=F_REG+postbyte;
 	cc[C] = (temp16 & 0x100)>>8;
 	cc[H] = ((F_REG ^ postbyte ^ temp16) & 0x10)>>4;
@@ -3724,7 +3733,7 @@ void Daa_I()
 
 void Orcc_M()
 { //1A
-	postbyte=MemRead8(PC_REG++);
+	postbyte=Fetch8(PC_REG++);
 	temp8=getcc();
 	temp8 = (temp8 | postbyte);
 	setcc(temp8);
@@ -3733,7 +3742,7 @@ void Orcc_M()
 
 void Andcc_M()
 { //1C
-	postbyte=MemRead8(PC_REG++);
+	postbyte=Fetch8(PC_REG++);
 	temp8=getcc();
 	temp8 = (temp8 & postbyte);
 	setcc(temp8);
@@ -3750,7 +3759,7 @@ void Sex_I()
 
 void Exg_M()
 { //1E
-	postbyte = MemRead8(PC_REG++);
+	postbyte = Fetch8(PC_REG++);
 	Source = postbyte >> 4;
 	Dest = postbyte & 15;
 
@@ -3815,7 +3824,7 @@ void Exg_M()
 
 void Tfr_M()
 { //1F
-	postbyte=MemRead8(PC_REG++);
+	postbyte=Fetch8(PC_REG++);
 	Source= postbyte>>4;
 	Dest=postbyte & 15;
 
@@ -3857,7 +3866,7 @@ void Tfr_M()
 
 void Bra_R()
 { //20
-	*spostbyte=MemRead8(PC_REG++);
+	*spostbyte=Fetch8(PC_REG++);
 	PC_REG+=*spostbyte;
 	CycleCounter+=3;
 }
@@ -3871,7 +3880,7 @@ void Brn_R()
 void Bhi_R()
 { //22
 	if  (!(cc[C] | cc[Z]))
-		PC_REG+=(signed char)MemRead8(PC_REG);
+		PC_REG+=(signed char)Fetch8(PC_REG);
 	PC_REG++;
 	CycleCounter+=3;
 }
@@ -3879,7 +3888,7 @@ void Bhi_R()
 void Bls_R()
 { //23
 	if (cc[C] | cc[Z])
-		PC_REG+=(signed char)MemRead8(PC_REG);
+		PC_REG+=(signed char)Fetch8(PC_REG);
 	PC_REG++;
 	CycleCounter+=3;
 }
@@ -3887,7 +3896,7 @@ void Bls_R()
 void Bhs_R()
 { //24
 	if (!cc[C])
-		PC_REG+=(signed char)MemRead8(PC_REG);
+		PC_REG+=(signed char)Fetch8(PC_REG);
 	PC_REG++;
 	CycleCounter+=3;
 }
@@ -3895,7 +3904,7 @@ void Bhs_R()
 void Blo_R()
 { //25
 	if (cc[C])
-		PC_REG+=(signed char)MemRead8(PC_REG);
+		PC_REG+=(signed char)Fetch8(PC_REG);
 	PC_REG++;
 	CycleCounter+=3;
 }
@@ -3903,7 +3912,7 @@ void Blo_R()
 void Bne_R()
 { //26
 	if (!cc[Z])
-		PC_REG+=(signed char)MemRead8(PC_REG);
+		PC_REG+=(signed char)Fetch8(PC_REG);
 	PC_REG++;
 	CycleCounter+=3;
 }
@@ -3911,7 +3920,7 @@ void Bne_R()
 void Beq_R()
 { //27
 	if (cc[Z])
-		PC_REG+=(signed char)MemRead8(PC_REG);
+		PC_REG+=(signed char)Fetch8(PC_REG);
 	PC_REG++;
 	CycleCounter+=3;
 }
@@ -3919,7 +3928,7 @@ void Beq_R()
 void Bvc_R()
 { //28
 	if (!cc[V])
-		PC_REG+=(signed char)MemRead8(PC_REG);
+		PC_REG+=(signed char)Fetch8(PC_REG);
 	PC_REG++;
 	CycleCounter+=3;
 }
@@ -3927,7 +3936,7 @@ void Bvc_R()
 void Bvs_R()
 { //29
 	if ( cc[V])
-		PC_REG+=(signed char)MemRead8(PC_REG);
+		PC_REG+=(signed char)Fetch8(PC_REG);
 	PC_REG++;
 	CycleCounter+=3;
 }
@@ -3935,7 +3944,7 @@ void Bvs_R()
 void Bpl_R()
 { //2A
 	if (!cc[N])
-		PC_REG+=(signed char)MemRead8(PC_REG);
+		PC_REG+=(signed char)Fetch8(PC_REG);
 	PC_REG++;
 	CycleCounter+=3;
 }
@@ -3943,7 +3952,7 @@ void Bpl_R()
 void Bmi_R()
 { //2B
 	if ( cc[N])
-		PC_REG+=(signed char)MemRead8(PC_REG);
+		PC_REG+=(signed char)Fetch8(PC_REG);
 	PC_REG++;
 	CycleCounter+=3;
 }
@@ -3951,7 +3960,7 @@ void Bmi_R()
 void Bge_R()
 { //2C
 	if (! (cc[N] ^ cc[V]))
-		PC_REG+=(signed char)MemRead8(PC_REG);
+		PC_REG+=(signed char)Fetch8(PC_REG);
 	PC_REG++;
 	CycleCounter+=3;
 }
@@ -3959,7 +3968,7 @@ void Bge_R()
 void Blt_R()
 { //2D
 	if ( cc[V] ^ cc[N])
-		PC_REG+=(signed char)MemRead8(PC_REG);
+		PC_REG+=(signed char)Fetch8(PC_REG);
 	PC_REG++;
 	CycleCounter+=3;
 }
@@ -3967,7 +3976,7 @@ void Blt_R()
 void Bgt_R()
 { //2E
 	if ( !( cc[Z] | (cc[N]^cc[V] ) ))
-		PC_REG+=(signed char)MemRead8(PC_REG);
+		PC_REG+=(signed char)Fetch8(PC_REG);
 	PC_REG++;
 	CycleCounter+=3;
 }
@@ -3975,7 +3984,7 @@ void Bgt_R()
 void Ble_R()
 { //2F
 	if ( cc[Z] | (cc[N]^cc[V]) )
-		PC_REG+=(signed char)MemRead8(PC_REG);
+		PC_REG+=(signed char)Fetch8(PC_REG);
 	PC_REG++;
 	CycleCounter+=3;
 }
@@ -4008,7 +4017,7 @@ void Leau_X()
 
 void Pshs_M()
 { //34
-	postbyte=MemRead8(PC_REG++);
+	postbyte=Fetch8(PC_REG++);
 	if (postbyte & 0x80)
 	{
 		WriteStack8( pc.B.lsb,--S_REG);
@@ -4059,7 +4068,7 @@ void Pshs_M()
 
 void Puls_M()
 { //35
-	postbyte=MemRead8(PC_REG++);
+	postbyte=Fetch8(PC_REG++);
 	if (postbyte & 0x01)
 	{
 		setcc(ReadStack8(S_REG++));
@@ -4109,7 +4118,7 @@ void Puls_M()
 
 void Pshu_M()
 { //36
-	postbyte=MemRead8(PC_REG++);
+	postbyte=Fetch8(PC_REG++);
 	if (postbyte & 0x80)
 	{
 		WriteStack8( pc.B.lsb,--U_REG);
@@ -4159,7 +4168,7 @@ void Pshu_M()
 
 void Pulu_M()
 { //37
-	postbyte=MemRead8(PC_REG++);
+	postbyte=Fetch8(PC_REG++);
 	if (postbyte & 0x01)
 	{
 		setcc(ReadStack8(U_REG++));
@@ -4249,7 +4258,7 @@ void Rti_I()
 
 void Cwai_I()
 { //3C
-	postbyte=MemRead8(PC_REG++);
+	postbyte=Fetch8(PC_REG++);
 	ccbits=getcc();
 	ccbits = ccbits & postbyte;
 	setcc(ccbits);
@@ -4524,7 +4533,7 @@ void Neg_X()
 
 void Oim_X()
 { //61 6309 DONE
-	postbyte=MemRead8(PC_REG++);
+	postbyte=Fetch8(PC_REG++);
 	temp16=INDADDRESS(PC_REG++);
 	postbyte |= MemRead8(temp16);
 	MemWrite8(postbyte,temp16);
@@ -4536,7 +4545,7 @@ void Oim_X()
 
 void Aim_X()
 { //62 6309 Phase 2
-	postbyte=MemRead8(PC_REG++);
+	postbyte=Fetch8(PC_REG++);
 	temp16=INDADDRESS(PC_REG++);
 	postbyte &= MemRead8(temp16);
 	MemWrite8(postbyte,temp16);
@@ -4573,7 +4582,7 @@ void Lsr_X()
 
 void Eim_X()
 { //65 6309 Untested TESTED NITRO
-	postbyte=MemRead8(PC_REG++);
+	postbyte=Fetch8(PC_REG++);
 	temp16=INDADDRESS(PC_REG++);
 	postbyte ^= MemRead8(temp16);
 	MemWrite8(postbyte,temp16);
@@ -4649,7 +4658,7 @@ void Dec_X()
 
 void Tim_X()
 { //6B 6309
-	postbyte=MemRead8(PC_REG++);
+	postbyte=Fetch8(PC_REG++);
 	temp8=MemRead8(INDADDRESS(PC_REG++));
 	postbyte&=temp8;
 	cc[N] = NTEST8(postbyte);
@@ -4711,7 +4720,7 @@ void Neg_E()
 
 void Oim_E()
 { //71 6309 Phase 2
-	postbyte=MemRead8(PC_REG++);
+	postbyte=Fetch8(PC_REG++);
 	temp16=IMMADDRESS(PC_REG);
 	postbyte|= MemRead8(temp16);
 	MemWrite8(postbyte,temp16);
@@ -4724,7 +4733,7 @@ void Oim_E()
 
 void Aim_E()
 { //72 6309 Untested CHECK NITRO
-	postbyte=MemRead8(PC_REG++);
+	postbyte=Fetch8(PC_REG++);
 	temp16=IMMADDRESS(PC_REG);
 	postbyte&= MemRead8(temp16);
 	MemWrite8(postbyte,temp16);
@@ -4764,7 +4773,7 @@ void Lsr_E()
 
 void Eim_E()
 { //75 6309 Untested CHECK NITRO
-	postbyte=MemRead8(PC_REG++);
+	postbyte=Fetch8(PC_REG++);
 	temp16=IMMADDRESS(PC_REG);
 	postbyte^= MemRead8(temp16);
 	MemWrite8(postbyte,temp16);
@@ -4846,7 +4855,7 @@ void Dec_E()
 
 void Tim_E()
 { //7B 6309 NITRO 
-	postbyte=MemRead8(PC_REG++);
+	postbyte=Fetch8(PC_REG++);
 	temp16=IMMADDRESS(PC_REG);
 	postbyte&=MemRead8(temp16);
 	cc[N] = NTEST8(postbyte);
@@ -4898,7 +4907,7 @@ void Clr_E()
 
 void Suba_M()
 { //80
-	postbyte=MemRead8(PC_REG++);
+	postbyte=Fetch8(PC_REG++);
 	temp16 = A_REG - postbyte;
 	cc[C] = (temp16 & 0x100)>>8; 
 	cc[V] = OVERFLOW8(cc[C],postbyte,temp16,A_REG);
@@ -4910,7 +4919,7 @@ void Suba_M()
 
 void Cmpa_M()
 { //81
-	postbyte=MemRead8(PC_REG++);
+	postbyte=Fetch8(PC_REG++);
 	temp8= A_REG-postbyte;
 	cc[C] = temp8 > A_REG;
 	cc[V] = OVERFLOW8(cc[C],postbyte,temp8,A_REG);
@@ -4921,7 +4930,7 @@ void Cmpa_M()
 
 void Sbca_M()
 {  //82
-	postbyte=MemRead8(PC_REG++);
+	postbyte=Fetch8(PC_REG++);
 	temp16=A_REG-postbyte-cc[C];
 	cc[C] = (temp16 & 0x100)>>8;
 	cc[V] = OVERFLOW8(cc[C],postbyte,temp16,A_REG);
@@ -4946,7 +4955,7 @@ void Subd_M()
 
 void Anda_M()
 { //84
-	A_REG = A_REG & MemRead8(PC_REG++);
+	A_REG = A_REG & Fetch8(PC_REG++);
 	cc[N] = NTEST8(A_REG);
 	cc[Z] = ZTEST(A_REG);
 	cc[V] = 0;
@@ -4955,7 +4964,7 @@ void Anda_M()
 
 void Bita_M()
 { //85
-	temp8 = A_REG & MemRead8(PC_REG++);
+	temp8 = A_REG & Fetch8(PC_REG++);
 	cc[N] = NTEST8(temp8);
 	cc[Z] = ZTEST(temp8);
 	cc[V] = 0;
@@ -4964,7 +4973,7 @@ void Bita_M()
 
 void Lda_M()
 { //86
-	A_REG = MemRead8(PC_REG++);
+	A_REG = Fetch8(PC_REG++);
 	cc[Z] = ZTEST(A_REG);
 	cc[N] = NTEST8(A_REG);
 	cc[V] = 0;
@@ -4973,7 +4982,7 @@ void Lda_M()
 
 void Eora_M()
 { //88
-	A_REG = A_REG ^ MemRead8(PC_REG++);
+	A_REG = A_REG ^ Fetch8(PC_REG++);
 	cc[N] = NTEST8(A_REG);
 	cc[Z] = ZTEST(A_REG);
 	cc[V] = 0;
@@ -4982,7 +4991,7 @@ void Eora_M()
 
 void Adca_M()
 { //89
-	postbyte=MemRead8(PC_REG++);
+	postbyte=Fetch8(PC_REG++);
 	temp16= A_REG + postbyte + cc[C];
 	cc[C] = (temp16 & 0x100)>>8;
 	cc[V] = OVERFLOW8(cc[C],postbyte,temp16,A_REG);
@@ -4995,7 +5004,7 @@ void Adca_M()
 
 void Ora_M()
 { //8A
-	A_REG = A_REG | MemRead8(PC_REG++);
+	A_REG = A_REG | Fetch8(PC_REG++);
 	cc[N] = NTEST8(A_REG);
 	cc[Z] = ZTEST(A_REG);
 	cc[V] = 0;
@@ -5004,7 +5013,7 @@ void Ora_M()
 
 void Adda_M()
 { //8B
-	postbyte=MemRead8(PC_REG++);
+	postbyte=Fetch8(PC_REG++);
 	temp16=A_REG+postbyte;
 	cc[C] =(temp16 & 0x100)>>8;
 	cc[H] = ((A_REG ^ postbyte ^ temp16) & 0x10)>>4;
@@ -5029,7 +5038,7 @@ void Cmpx_M()
 
 void Bsr_R()
 { //8D
-	*spostbyte=MemRead8(PC_REG++);
+	*spostbyte=Fetch8(PC_REG++);
 	S_REG--;
 	WriteStack8(pc.B.lsb,S_REG--);
 	WriteStack8(pc.B.msb,S_REG);
@@ -5564,7 +5573,7 @@ void Stx_E()
 
 void Subb_M()
 { //C0
-	postbyte=MemRead8(PC_REG++);
+	postbyte=Fetch8(PC_REG++);
 	temp16 = B_REG - postbyte;
 	cc[C] = (temp16 & 0x100)>>8; 
 	cc[V] = OVERFLOW8(cc[C],postbyte,temp16,B_REG);
@@ -5576,7 +5585,7 @@ void Subb_M()
 
 void Cmpb_M()
 { //C1
-	postbyte=MemRead8(PC_REG++);
+	postbyte=Fetch8(PC_REG++);
 	temp8= B_REG-postbyte;
 	cc[C] = temp8 > B_REG;
 	cc[V] = OVERFLOW8(cc[C],postbyte,temp8,B_REG);
@@ -5587,7 +5596,7 @@ void Cmpb_M()
 
 void Sbcb_M()
 { //C2
-	postbyte=MemRead8(PC_REG++);
+	postbyte=Fetch8(PC_REG++);
 	temp16=B_REG-postbyte-cc[C];
 	cc[C] = (temp16 & 0x100)>>8;
 	cc[V] = OVERFLOW8(cc[C],postbyte,temp16,B_REG);
@@ -5612,7 +5621,7 @@ void Addd_M()
 
 void Andb_M()
 { //C4 LOOK
-	B_REG = B_REG & MemRead8(PC_REG++);
+	B_REG = B_REG & Fetch8(PC_REG++);
 	cc[N] = NTEST8(B_REG);
 	cc[Z] = ZTEST(B_REG);
 	cc[V] = 0;
@@ -5621,7 +5630,7 @@ void Andb_M()
 
 void Bitb_M()
 { //C5
-	temp8 = B_REG & MemRead8(PC_REG++);
+	temp8 = B_REG & Fetch8(PC_REG++);
 	cc[N] = NTEST8(temp8);
 	cc[Z] = ZTEST(temp8);
 	cc[V] = 0;
@@ -5630,7 +5639,7 @@ void Bitb_M()
 
 void Ldb_M()
 { //C6
-	B_REG=MemRead8(PC_REG++);
+	B_REG=Fetch8(PC_REG++);
 	cc[Z] = ZTEST(B_REG);
 	cc[N] = NTEST8(B_REG);
 	cc[V] = 0;
@@ -5639,7 +5648,7 @@ void Ldb_M()
 
 void Eorb_M()
 { //C8
-	B_REG = B_REG ^ MemRead8(PC_REG++);
+	B_REG = B_REG ^ Fetch8(PC_REG++);
 	cc[N] =NTEST8(B_REG);
 	cc[Z] =ZTEST(B_REG);
 	cc[V] = 0;
@@ -5648,7 +5657,7 @@ void Eorb_M()
 
 void Adcb_M()
 { //C9
-	postbyte=MemRead8(PC_REG++);
+	postbyte=Fetch8(PC_REG++);
 	temp16= B_REG + postbyte + cc[C];
 	cc[C] = (temp16 & 0x100)>>8;
 	cc[V] = OVERFLOW8(cc[C],postbyte,temp16,B_REG);
@@ -5661,7 +5670,7 @@ void Adcb_M()
 
 void Orb_M()
 { //CA
-	B_REG= B_REG | MemRead8(PC_REG++);
+	B_REG= B_REG | Fetch8(PC_REG++);
 	cc[N] = NTEST8(B_REG);
 	cc[Z] = ZTEST(B_REG);
 	cc[V] = 0;
@@ -5670,7 +5679,7 @@ void Orb_M()
 
 void Addb_M()
 { //CB
-	postbyte=MemRead8(PC_REG++);
+	postbyte=Fetch8(PC_REG++);
 	temp16=B_REG+postbyte;
 	cc[C] =(temp16 & 0x100)>>8;
 	cc[H] = ((B_REG ^ postbyte ^ temp16) & 0x10)>>4;
@@ -5693,7 +5702,7 @@ void Ldd_M()
 
 void Ldq_M()
 { //CD 6309 WORK
-	Q_REG = MemRead32(PC_REG);
+	Q_REG = Fetch32(PC_REG);
 	PC_REG+=4;
 	cc[Z] = ZTEST(Q_REG);
 	cc[N] = NTEST32(Q_REG);
@@ -5950,7 +5959,7 @@ void Ldb_X()
 
 void Stb_X()
 { //E7
-	MemWrite8(B_REG,CalculateEA( MemRead8(PC_REG++)));
+	MemWrite8(B_REG,CalculateEA( Fetch8(PC_REG++)));
 	cc[Z] = ZTEST(B_REG);
 	cc[N] = NTEST8(B_REG);
 	cc[V] = 0;
@@ -7017,9 +7026,9 @@ void(*JmpVec3[256])() = {
 
 // Stepping check for Tfm and step over it
 void StepIns() {
-	JmpVec1[MemRead8(PC_REG++)]();
+	JmpVec1[Fetch8(PC_REG++)]();
 	while (DoingTFM)
-		JmpVec1[MemRead8(PC_REG++)]();
+		JmpVec1[Fetch8(PC_REG++)]();
 }
 
 int HD6309Exec(int CycleFor)
@@ -7100,7 +7109,7 @@ int HD6309Exec(int CycleFor)
 			EmuState.Debugger.TraceCaptureBefore(CycleCounter, HD6309GetState());
 		}
 
-		JmpVec1[MemRead8(PC_REG++)](); // Execute instruction pointed to by PC_REG
+		JmpVec1[Fetch8(PC_REG++)](); // Execute instruction pointed to by PC_REG
 
 		if (EmuState.Debugger.IsTracing())
 		{
@@ -7121,12 +7130,12 @@ int HD6309Exec(int CycleFor)
 
 void Page_2() //10
 {
-	JmpVec2[MemRead8(PC_REG++)](); // Execute instruction pointed to by PC_REG
+	JmpVec2[Fetch8(PC_REG++)](); // Execute instruction pointed to by PC_REG
 }
 
 void Page_3() //11
 {
-	JmpVec3[MemRead8(PC_REG++)](); // Execute instruction pointed to by PC_REG
+	JmpVec3[Fetch8(PC_REG++)](); // Execute instruction pointed to by PC_REG
 }
 
 void cpu_firq()
@@ -7294,7 +7303,7 @@ static unsigned short CalculateEA(unsigned char postbyte)
 			break;
 
 		case 8: // 8 bit offset
-			ea = (*xfreg16[Register]) + (signed char)MemRead8(PC_REG++);
+			ea = (*xfreg16[Register]) + (signed char)Fetch8(PC_REG++);
 			CycleCounter += 1;
 			break;
 
@@ -7315,7 +7324,7 @@ static unsigned short CalculateEA(unsigned char postbyte)
 			break;
 
 		case 12: // 8 bit PC relative
-			ea = (signed short)PC_REG + (signed char)MemRead8(PC_REG) + 1;
+			ea = (signed short)PC_REG + (signed char)Fetch8(PC_REG) + 1;
 			CycleCounter += 1;
 			PC_REG++;
 			break;
@@ -7425,7 +7434,7 @@ static unsigned short CalculateEA(unsigned char postbyte)
 			break;
 
 		case 24: // indirect 8 bit offset
-			ea = (*xfreg16[Register]) + (signed char)MemRead8(PC_REG++);
+			ea = (*xfreg16[Register]) + (signed char)Fetch8(PC_REG++);
 			ea = MemRead16(ea);
 			CycleCounter += 4;
 			break;
@@ -7450,7 +7459,7 @@ static unsigned short CalculateEA(unsigned char postbyte)
 			break;
 
 		case 28: // indirect 8 bit PC relative
-			ea = (signed short)PC_REG + (signed char)MemRead8(PC_REG) + 1;
+			ea = (signed short)PC_REG + (signed char)Fetch8(PC_REG) + 1;
 			ea = MemRead16(ea);
 			CycleCounter += 4;
 			PC_REG++;

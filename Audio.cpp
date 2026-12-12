@@ -98,6 +98,11 @@ static bool PrimeEdbAudio(bool play)
 		result=lpdsbuffer1->Lock(0,SndBuffLenth,&first,&firstBytes,
 			&second,&secondBytes,DSBLOCK_ENTIREBUFFER);
 	if (FAILED(result)) return false;
+	if (firstBytes+secondBytes!=SndBuffLenth ||
+		(firstBytes && !first) || (secondBytes && !second)) {
+		lpdsbuffer1->Unlock(first,firstBytes,second,secondBytes);
+		return false;
+	}
 	if (first) memset(first,0,firstBytes);
 	if (second) memset(second,0,secondBytes);
 	if (FAILED(lpdsbuffer1->Unlock(first,firstBytes,second,secondBytes))) return false;
@@ -160,7 +165,8 @@ static void FlushEdbAudio(const unsigned char* bytes, unsigned length)
 	DWORD firstBytes=0,secondBytes=0;
 	if (FAILED(lpdsbuffer1->Lock(edbRing.offset(),length,&first,&firstBytes,
 		&second,&secondBytes,0))) { recover(); return; }
-	if (firstBytes+secondBytes!=length)
+	if (firstBytes+secondBytes!=length ||
+		(firstBytes && !first) || (secondBytes && !second))
 	{
 		lpdsbuffer1->Unlock(first,firstBytes,second,secondBytes);
 		recover(); return;
