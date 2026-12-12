@@ -41,6 +41,8 @@ This file is part of VCC (Virtual Color Computer).
 #include <vcc/util/interrupts.h>
 #include <vcc/util/logger.h>
 #include "wd1793.h"
+#include "diskidentity.h"
+#include <utility>
 #include "fd502.h"
 #include "fdrawcmd.h"	// http://simonowen.com/fdrawcmd/
 /****************Fuction Protos for this Module************/
@@ -241,15 +243,40 @@ void DecodeControlReg(unsigned char Tmp)
 
 int mount_disk_image(const char *filename,unsigned char drive)
 {
-	unsigned int Temp=0;
-	Temp=MountDisk(filename,drive);
-	// Never leave a failed open or partially validated image visible.
-	if (Temp != 0) unmount_disk_image(drive);
-	return(!Temp);
+	if (!filename || !*filename || strlen(filename)>=MAX_PATH || drive>=6 || drive==NONE)
+		return 0;
+	const auto normalized=fdidentity::normalize(filename);
+	if (normalized.size()>=MAX_PATH) return 0;
+	// Validate regular images before closing the existing media.
+	if (drive<4 && filename[0]!='*')
+	{
+		if (fdidentity::mountedMatches(gVirtualDrive[drive].FileHandle,
+			gVirtualDrive[drive].ImageName,normalized)) return 1;
+		constexpr unsigned char staging=5;
+		if (gVirtualDrive[staging].FileHandle) unmount_disk_image(staging);
+		if (MountDisk(normalized.c_str(),staging)!=0) {
+			unmount_disk_image(staging);
+			return 0;
+		}
+		gVirtualDrive[staging].HeadPosition=gVirtualDrive[drive].HeadPosition;
+		unmount_disk_image(drive);
+		std::swap(gVirtualDrive[drive],gVirtualDrive[staging]);
+		DirtyDisk=true;
+		return 1;
+	}
+	const auto result=MountDisk(normalized.c_str(),drive);
+	if (result!=0) unmount_disk_image(drive);
+	return !result;
 }
 
 void unmount_disk_image(unsigned char drive)
 {
+	if (drive>=6) return;
+	if (drive<4 && CurrentDisk==drive && CurrentCommand!=IDLE) {
+		StatusReg=RECNOTFOUND;
+		CommandDone();
+		TransferBufferIndex=0; IOWaiter=0; LostDataFlag=0;
+	}
 	if (gVirtualDrive[drive].FileHandle != nullptr &&
 		gVirtualDrive[drive].FileHandle != INVALID_HANDLE_VALUE)
 		CloseHandle(gVirtualDrive[drive].FileHandle);
@@ -420,7 +447,8 @@ long ReadSector (unsigned char Side,	//0 or 1
 	const unsigned char *pva=nullptr;
 //************************
 
-	if (gVirtualDrive[CurrentDisk].FileHandle==nullptr)
+	if (!fdidentity::valid(gVirtualDrive[CurrentDisk].FileHandle) ||
+		Side>=gVirtualDrive[CurrentDisk].Sides)
 		return 0;
 
 	switch (gVirtualDrive[CurrentDisk].ImageType)
@@ -428,7 +456,9 @@ long ReadSector (unsigned char Side,	//0 or 1
 		case JVC:
 		case VDK:
 		case OS9:
-			if (((Side+1) > gVirtualDrive[CurrentDisk].Sides) | (TrackReg != gVirtualDrive[CurrentDisk].HeadPosition))
+			if (TrackReg != gVirtualDrive[CurrentDisk].HeadPosition ||
+				Sector<gVirtualDrive[CurrentDisk].FirstSector ||
+				static_cast<unsigned>(Sector)-gVirtualDrive[CurrentDisk].FirstSector>=gVirtualDrive[CurrentDisk].Sectors)
 				return 0;
 
 			FileOffset= gVirtualDrive[CurrentDisk].HeaderSize + ( (Track * gVirtualDrive[CurrentDisk].Sides * gVirtualDrive[CurrentDisk].TrackSize)+ (Side * gVirtualDrive[CurrentDisk].TrackSize) + (BytesperSector[gVirtualDrive[CurrentDisk].SectorSize] * (Sector - gVirtualDrive[CurrentDisk].FirstSector) ) ) ;
@@ -441,8 +471,9 @@ long ReadSector (unsigned char Side,	//0 or 1
 					BytesperSector[gVirtualDrive[CurrentDisk].SectorSize],
 					gVirtualDrive[CurrentDisk].FirstSector);
 
-			SetFilePointer(gVirtualDrive[CurrentDisk].FileHandle,FileOffset,nullptr,FILE_BEGIN);
-			ReadFile(gVirtualDrive[CurrentDisk].FileHandle,ReturnBuffer,BytesperSector[gVirtualDrive[CurrentDisk].SectorSize],&BytesRead,nullptr);
+			if (SetFilePointer(gVirtualDrive[CurrentDisk].FileHandle,FileOffset,nullptr,FILE_BEGIN)==INVALID_SET_FILE_POINTER ||
+				!ReadFile(gVirtualDrive[CurrentDisk].FileHandle,ReturnBuffer,BytesperSector[gVirtualDrive[CurrentDisk].SectorSize],&BytesRead,nullptr))
+				return 0;
 			if (BytesRead != BytesperSector[gVirtualDrive[CurrentDisk].SectorSize]) //Fake the read for short images
 			{
 				memset(ReturnBuffer,0xFF,BytesperSector[gVirtualDrive[CurrentDisk].SectorSize]);
@@ -466,7 +497,7 @@ long ReadSector (unsigned char Side,	//0 or 1
 
 		case RAW:
 			pva=(unsigned char *)RawReadBuf;
-			if (TrackReg != gVirtualDrive[CurrentDisk].HeadPosition)
+			if (TrackReg != gVirtualDrive[CurrentDisk].HeadPosition || Sector<1 || Sector>18 || !pva)
 				return 0;
 			//Read the entire track and cache it. Speeds up disk reads
 			if (DirtyDisk | (rwp.phead != Side) | (rwp.cyl != gVirtualDrive[CurrentDisk].HeadPosition ) )
@@ -513,7 +544,9 @@ long WriteSector (	unsigned char Side,		//0 or 1
 	unsigned char Ret=0;
 	const unsigned char *pva=nullptr;
 	SectorInfo CurrentSector;
-	if ( (gVirtualDrive[CurrentDisk].FileHandle==nullptr) | ((Side+1) > gVirtualDrive[CurrentDisk].Sides) )
+	if (!fdidentity::valid(gVirtualDrive[CurrentDisk].FileHandle) ||
+		Side>=gVirtualDrive[CurrentDisk].Sides || gVirtualDrive[CurrentDisk].WriteProtect ||
+		TrackReg!=gVirtualDrive[CurrentDisk].HeadPosition)
 		return 0;
 
 	switch (gVirtualDrive[CurrentDisk].ImageType)
@@ -521,8 +554,11 @@ long WriteSector (	unsigned char Side,		//0 or 1
 		case JVC:
 		case VDK:
 		case OS9:
+			if (Sector<gVirtualDrive[CurrentDisk].FirstSector ||
+				static_cast<unsigned>(Sector)-gVirtualDrive[CurrentDisk].FirstSector>=gVirtualDrive[CurrentDisk].Sectors ||
+				BytestoWrite!=BytesperSector[gVirtualDrive[CurrentDisk].SectorSize]) return 0;
 			FileOffset= gVirtualDrive[CurrentDisk].HeaderSize + ( (Track * gVirtualDrive[CurrentDisk].Sides * gVirtualDrive[CurrentDisk].TrackSize)+ (Side * gVirtualDrive[CurrentDisk].TrackSize) + (BytesperSector[gVirtualDrive[CurrentDisk].SectorSize] * (Sector - gVirtualDrive[CurrentDisk].FirstSector) ) ) ;
-			Result=SetFilePointer(gVirtualDrive[CurrentDisk].FileHandle,FileOffset,nullptr,FILE_BEGIN);
+			if (SetFilePointer(gVirtualDrive[CurrentDisk].FileHandle,FileOffset,nullptr,FILE_BEGIN)==INVALID_SET_FILE_POINTER) return 0;
 			if (!WriteFile(gVirtualDrive[CurrentDisk].FileHandle,WriteBuffer,BytesperSector[gVirtualDrive[CurrentDisk].SectorSize],&BytesWritten,nullptr))
 				return 0;
 			return BytesWritten;
@@ -539,18 +575,20 @@ long WriteSector (	unsigned char Side,		//0 or 1
 			if (GetSectorInfo(&CurrentSector,TempBuffer)==0)
 				return 0;
 			
+			if (BytestoWrite!=CurrentSector.Lenth) return 0;
 			memcpy(&TempBuffer[CurrentSector.DAM],WriteBuffer,BytestoWrite);
 			Crc=ccitt_crc16(0xE295,&TempBuffer[CurrentSector.DAM] , CurrentSector.Lenth); //0xcdb4
 			TempBuffer[CurrentSector.DAM + CurrentSector.Lenth  ] =Crc>>8;
 			TempBuffer[CurrentSector.DAM + CurrentSector.Lenth +1 ] =(Crc & 0xFF);
 			FileOffset= gVirtualDrive[CurrentDisk].HeaderSize + ( (Track * gVirtualDrive[CurrentDisk].Sides * gVirtualDrive[CurrentDisk].TrackSize)+ (Side * gVirtualDrive[CurrentDisk].TrackSize));
-			Result=SetFilePointer(gVirtualDrive[CurrentDisk].FileHandle,FileOffset,nullptr,FILE_BEGIN);
+			if (SetFilePointer(gVirtualDrive[CurrentDisk].FileHandle,FileOffset,nullptr,FILE_BEGIN)==INVALID_SET_FILE_POINTER) return 0;
 			if (!WriteFile(gVirtualDrive[CurrentDisk].FileHandle,TempBuffer,gVirtualDrive[CurrentDisk].TrackSize,&BytesWritten,nullptr)
 				|| BytesWritten != gVirtualDrive[CurrentDisk].TrackSize)
 				return 0;
 			return(CurrentSector.Lenth);
 
 		case RAW:
+			if (Sector<1 || Sector>18 || BytestoWrite!=256 || !RawReadBuf) return 0;
 			DirtyDisk=true;
 			pva=(unsigned char *) RawReadBuf;
 			rwp.flags = FD_OPTION_MFM;
@@ -682,7 +720,8 @@ long ReadTrack (	unsigned char Side,		//0 or 1
 	unsigned long BytesRead=0,Result=0;
 	long FileOffset=0;
 
-	if (gVirtualDrive[CurrentDisk].FileHandle==nullptr)
+	if (!fdidentity::valid(gVirtualDrive[CurrentDisk].FileHandle) ||
+		Side>=gVirtualDrive[CurrentDisk].Sides)
 		return 0;
 
 	switch (gVirtualDrive[CurrentDisk].ImageType)
@@ -1191,7 +1230,10 @@ unsigned char WriteBytetoSector (unsigned char Tmp)
 			case VDK:
 			case OS9:
 				TransferBufferSize=BytesperSector[gVirtualDrive[CurrentDisk].SectorSize];
-				if ((TransferBufferSize==0)  | (TrackReg != gVirtualDrive[CurrentDisk].HeadPosition) | (SectorReg > gVirtualDrive[CurrentDisk].Sectors) )
+				if (TransferBufferSize==0 || TrackReg != gVirtualDrive[CurrentDisk].HeadPosition ||
+					Side>=gVirtualDrive[CurrentDisk].Sides ||
+					SectorReg<gVirtualDrive[CurrentDisk].FirstSector ||
+					static_cast<unsigned>(SectorReg)-gVirtualDrive[CurrentDisk].FirstSector>=gVirtualDrive[CurrentDisk].Sectors)
 				{
 					StatusReg=RECNOTFOUND;
 					CommandDone();
@@ -1202,10 +1244,11 @@ unsigned char WriteBytetoSector (unsigned char Tmp)
 			case DMK:
 				FileOffset= gVirtualDrive[CurrentDisk].HeaderSize + ( (gVirtualDrive[CurrentDisk].HeadPosition * gVirtualDrive[CurrentDisk].Sides * gVirtualDrive[CurrentDisk].TrackSize)+ (Side * gVirtualDrive[CurrentDisk].TrackSize));
 				Result=SetFilePointer(gVirtualDrive[CurrentDisk].FileHandle,FileOffset,nullptr,FILE_BEGIN);
-				ReadFile(gVirtualDrive[CurrentDisk].FileHandle,TempBuffer,gVirtualDrive[CurrentDisk].TrackSize,&BytesRead,nullptr);
+				const bool readOk=Result!=INVALID_SET_FILE_POINTER &&
+					ReadFile(gVirtualDrive[CurrentDisk].FileHandle,TempBuffer,gVirtualDrive[CurrentDisk].TrackSize,&BytesRead,nullptr);
 				CurrentSector.Sector=SectorReg;
-				GetSectorInfo(&CurrentSector,TempBuffer);
-				if ( (CurrentSector.DAM == 0) | (BytesRead != gVirtualDrive[CurrentDisk].TrackSize) )
+				if (!readOk || BytesRead!=gVirtualDrive[CurrentDisk].TrackSize ||
+					!GetSectorInfo(&CurrentSector,TempBuffer))
 				{
 					StatusReg=RECNOTFOUND;
 					CommandDone();
@@ -1253,13 +1296,14 @@ unsigned char WriteBytetoTrack (unsigned char Tmp)
 
 	if (TransferBufferIndex>=TransferBufferSize)
 	{
-		RetVal=WriteTrack(Side,gVirtualDrive[CurrentDisk].HeadPosition,SectorReg,TransferBuffer);
-
 		StatusReg=READY;
-		if (( RetVal==0) | (LostDataFlag==1) )
-			StatusReg=LOSTDATA;
 		if (gVirtualDrive[CurrentDisk].WriteProtect != 0)
 			StatusReg=WRITEPROTECT | RECNOTFOUND;
+		else if (LostDataFlag) StatusReg=LOSTDATA;
+		else {
+			RetVal=WriteTrack(Side,gVirtualDrive[CurrentDisk].HeadPosition,SectorReg,TransferBuffer);
+			if (!RetVal) StatusReg=LOSTDATA;
+		}
 		CommandDone();
 		LostDataFlag=0;
 	}
@@ -1318,42 +1362,32 @@ unsigned char SetTurboDisk( unsigned char Tmp)
 
 long GetSectorInfo (SectorInfo *Sector,const unsigned char *TempBuffer)
 {
-	unsigned short Temp1=0,Temp2=0;
-	unsigned char Density=0;
-	long IdamIndex=0;
-
-	do		//Scan IDAM table for correct sector
+	const unsigned trackSize=gVirtualDrive[CurrentDisk].TrackSize;
+	if (trackSize<=128 || trackSize>sizeof(TransferBuffer)) return 0;
+	const auto requested=Sector->Sector;
+	Sector->DAM=0;
+	for(unsigned i=0;i<128;i+=2)
 	{
-		Temp1= (TempBuffer[IdamIndex+1]<<8) | TempBuffer[IdamIndex];	//Reverse Bytes and Get the pointer
-		Density= Temp1>>15;												//Density flag
-		Temp1=  (0x3FFF & Temp1) % gVirtualDrive[CurrentDisk].TrackSize;		//Mask and keep from overflowing
-		IdamIndex+=2;
+		const unsigned pointer=TempBuffer[i]|(TempBuffer[i+1]<<8);
+		if (!pointer) break;
+		const unsigned pos=pointer&0x3fff;
+		if (pos<128 || pos+7>trackSize || TempBuffer[pos]!=0xfe) continue;
+		if (TempBuffer[pos+3]!=requested || TempBuffer[pos+1]!=TrackReg ||
+			TempBuffer[pos+2]!=Side || TempBuffer[pos+4]>3) continue;
+		const unsigned length=BytesperSector[TempBuffer[pos+4]];
+		for(unsigned mark=pos+7;mark<trackSize && mark<pos+50;++mark)
+		{
+			if (TempBuffer[mark]!=0xfb) continue;
+			if (mark+1+length+2>trackSize) return 0;
+			Sector->Track=TempBuffer[pos+1]; Sector->Side=TempBuffer[pos+2];
+			Sector->Sector=requested; Sector->Lenth=static_cast<unsigned short>(length);
+			Sector->Density=static_cast<unsigned char>(pointer>>15);
+			Sector->DAM=mark+1;
+			Sector->CRC=ccitt_crc16(0xe295,TempBuffer+Sector->DAM,Sector->Lenth);
+			return Sector->DAM;
+		}
 	}
-	while ( (IdamIndex<128) & (Temp1 !=0) & (Sector->Sector != TempBuffer[Temp1+3]) );
-		
-	if ((Temp1 ==0) | (IdamIndex>128) )
-		return 0;		//Can't Find the Specified Sector on this track
-
-	//At this point Temp1 should be pointing to the IDAM $FE for the track in question
-	Sector->Track = TempBuffer[Temp1+1];
-	Sector->Side = TempBuffer[Temp1+2];
-	Sector->Sector = TempBuffer[Temp1+3];
-	Sector->Lenth = BytesperSector[ TempBuffer[Temp1+4] & 3]; //128 256 512 1024
-	Sector->CRC = (TempBuffer[Temp1+5]<<8) | TempBuffer[Temp1+6] ;
-	Sector->Density = Density;
-	if ( (Sector->Track != TrackReg) | (Sector->Sector != SectorReg) )
-		return 0;
-	
-	Temp1+=7;				//Ignore the CRC
-	Temp2=Temp1+43;			//Scan for D.A.M.
-	while ( (TempBuffer[Temp1] !=0xFB) & (Temp1<Temp2) )
-		Temp1++;
-	if (Temp1==Temp2)		//Can't find data address mark
-		return 0;
-	Sector->DAM = Temp1+1;
-	Sector->CRC = ccitt_crc16(0xE295, &TempBuffer[Sector->DAM], Sector->Lenth);
-	return(Sector->DAM);	//Return Pointer to Start of sector data
-
+	return 0;
 }
 
 void CommandDone()

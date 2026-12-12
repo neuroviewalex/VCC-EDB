@@ -37,3 +37,5 @@ Brian Holman, VCC Plus 3.9.0 build 82 ([source](https://git.virtualcoco.org/VCCP
 ## Corrective audit R1–R2 (candidate)
 
 INTRO PLAYLIST NOT READY reported; exact local cause not reproduced. Normalize paths and use file identity for aliases; retain existing duplicate index positions with requested-index readback, reject new duplicate imports. Seed an empty FD3 from saved preference or first accessible entry. Preserve unrelated media at startup; explicit playlist Save may seed replacement, failed seed preserves prior media. Manual FD3 changes cancel queued old requests. Fresh qualification required.
+
+R3 stages regular image replacement before ejecting old media and aborts a transfer bound to ejected media. Raw physical floppy replacement remains legacy. R4 prevents timeout-filled WRITE TRACK from reaching disk, rejects out-of-range sector addresses, checks sector I/O positioning and bounds DMK sector metadata. Full track-format parser and multi-sector semantics, physical hardware, GUI-driven qualification and complete guest regression remain outstanding. Fresh CI required.

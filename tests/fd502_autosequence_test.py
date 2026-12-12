@@ -113,6 +113,25 @@ with tempfile.TemporaryDirectory(prefix='vcc-edb-test-') as temp:
         assert sector() == bytes([0x31])*256
         request(2, 2, 2)
         assert sector() == bytes([0x42])*256
+        # Incomplete track writes must never commit a valid prefix followed
+        # by timeout-filled data. Force a timeout using the actual heartbeat.
+        write_port(0x49, 0); write_port(0x4a, 1); write_port(0x48, 0xf0)
+        for value in bytes([0xfe,0,0,1,1,0,0,0xfb])+bytes([0x99])*256:
+            write_port(0x4b,value)
+        for _ in range(40000):
+            heartbeat()
+            if not read_port(0x48)&1: break
+        assert not read_port(0x48)&1 and read_port(0x48)&4
+        assert sector()==bytes([0x42])*256, "partial track write modified image"
+        # Reject out-of-range sector without aliasing adjacent tracks.
+        for invalid in (0,19,255):
+            write_port(0x49,0); write_port(0x4a,invalid); write_port(0x48,0x80)
+            read_port(0x4b); heartbeat()
+            assert read_port(0x48)&0x10, ("invalid sector read",invalid)
+            write_port(0x49,0); write_port(0x4a,invalid); write_port(0x48,0xa0)
+            write_port(0x4b,0xee); heartbeat()
+            assert read_port(0x48)&0x10, ("invalid sector write",invalid)
+        assert sector()==bytes([0x42])*256
         # A complete sector write finishes without an extra guest byte.
         write_port(0x49, 0); write_port(0x4a, 1); write_port(0x48, 0xa0)
         for _ in range(256): write_port(0x4b, 0x73)
