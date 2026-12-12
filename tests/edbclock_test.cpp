@@ -1,4 +1,5 @@
 #include "../edbclock.h"
+#include "../edbcommandinstall.h"
 #include <cassert>
 #include <cmath>
 #include <iostream>
@@ -84,5 +85,25 @@ int main() {
     n=timeline.budget(10*fast_ticks,fast_ticks);
     assert(timeline.finish(10*fast_ticks,fast_ticks,n,7,true)==3*fast_ticks);
     assert(timeline.credit()==0);
-    std::cout<<"PASS exact rate, rational deadlines, integer credit across clock changes, instruction-boundary yield\n";
+    edb::CommandInstallGuard guard;
+    for(unsigned i=0;i<sizeof(edb::command_table);++i) {
+        auto addr=edb::command_table_start+i;
+        assert(guard.observe(addr,edb::command_table[i],59,0xb75d,true)==(addr>=0x7f00));
+    }
+    assert(!guard.active());
+    // Ordinary legacy selection, PREV and negotiation remain visible.
+    assert(!guard.observe(0x7f00,102,59,0xb75d,true));
+    assert(!guard.observe(0x7f01,126,59,0xb75d,true));
+    assert(!guard.observe(0x7f02,0xed,59,0xb75d,true));
+    for(unsigned variant=0;variant<4;++variant) {
+        for(unsigned i=0;i<53;++i)
+            assert(!guard.observe(edb::command_table_start+i,edb::command_table[i],
+                59,0xb75d,true));
+        if(variant==0) assert(!guard.observe(0x7f00,0x67,59,0xb75d,true));
+        if(variant==1) assert(!guard.observe(0x7f00,0x66,60,0xb75d,true));
+        if(variant==2) assert(!guard.observe(0x7f00,0x66,59,0x5809,true));
+        if(variant==3) { guard.reset(); assert(!guard.observe(0x7f00,0x66,59,0xb75d,true)); }
+        assert(!guard.active());
+    }
+    std::cout<<"PASS exact rate, rational deadlines, integer credit across clock changes, instruction-boundary yield, command installer isolation\n";
 }

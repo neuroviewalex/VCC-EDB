@@ -28,8 +28,10 @@ This file is part of VCC (Virtual Color Computer).
 #include "pakinterface.h"
 #include <vcc/util/logger.h>
 #include "hd6309.h"
-#ifdef VCC_EDB_QUALIFICATION
 #include "mc6809.h"
+#include "edbcommandinstall.h"
+static edb::CommandInstallGuard commandInstallGuard;
+#ifdef VCC_EDB_QUALIFICATION
 FILE* EdbWatchTrace = nullptr;
 unsigned EdbWatchTraceCount = 0;
 #endif
@@ -114,6 +116,7 @@ unsigned char * MmuInit(unsigned char RamConfig)
 
 void MmuReset()
 {
+	commandInstallGuard.reset();
 	unsigned int Index1=0,Index2=0;
 	MmuTask=0;
 	MmuEnabled=0;
@@ -396,6 +399,16 @@ void CpuMemWrite8(unsigned char data, unsigned short address)
 	// Cartridge observers must never consume a CPU store.  AutoSequence
 	// watches writes as a side channel, then the normal MMU path still
 	// performs the RAM/ROM/I/O write exactly as it did before the watch existed.
+	bool installingCommands = false;
+	if (address >= edb::command_table_start && address <= edb::command_table_end &&
+		(address == edb::command_table_start || commandInstallGuard.active()))
+	{
+		const auto regs = EmuState.CpuType == 1 ? HD6309GetState() : MC6809GetState();
+		const bool edbSignature = MemRead8(0x6ff8)==0x45 &&
+			MemRead8(0x6ff9)==0x44 && MemRead8(0x6ffa)==0x42;
+		installingCommands = commandInstallGuard.observe(address,data,
+			MmuRegisters[MmuState][address>>13],regs.PC,edbSignature);
+	}
 	if (PakCpuMemoryWriteIsWatched(address))
 	{
 #ifdef VCC_EDB_QUALIFICATION
@@ -404,13 +417,14 @@ void CpuMemWrite8(unsigned char data, unsigned short address)
 			++EdbWatchTraceCount;
 			const auto regs = EmuState.CpuType == 1 ? HD6309GetState() : MC6809GetState();
 			fprintf(EdbWatchTrace,
-				"WATCH pc=%04x address=%04x data=%02x previous=%02x bank=%u EDB=%02x/%02x/%02x\n",
+				"WATCH pc=%04x address=%04x data=%02x previous=%02x bank=%u EDB=%02x/%02x/%02x install=%u\n",
 				regs.PC,address,data,MemRead8(address),MmuRegisters[MmuState][address>>13],
-				MemRead8(0x6ff8),MemRead8(0x6ff9),MemRead8(0x6ffa));
+				MemRead8(0x6ff8),MemRead8(0x6ff9),MemRead8(0x6ffa),
+				static_cast<unsigned>(installingCommands));
 			fflush(EdbWatchTrace);
 		}
 #endif
-		PakCpuMemoryWrite(data, address);
+		if (!installingCommands) PakCpuMemoryWrite(data, address);
 	}
 
 	MemWrite8(data, address);

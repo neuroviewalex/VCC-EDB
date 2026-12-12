@@ -15,10 +15,11 @@ hashes = {
     "tools": "28f1fdc5ac24bd7227666545381facce2e50a0f8aded441d48ba90f1a4c75f60",
     "bench": "8998a5f1a5d6560fe52de27a998052eb3fd373c8fd42f36aa448a663812caa13",
 }
-def run(root, name, entries, mounted=(), boot=False):
+def run(root, name, entries, mounted=(), boot=False, ram=3, seed=1, bench=2):
     ini = root / (name + ".ini")
     report = out / (name + ".txt")
     text = "[Audio]\nRate=0\n[Memory]\nRamSize=3\n[CPU]\nCpuType=1\n[Qualification]\nBoot=" + str(int(boot)) + "\n"
+    text += f"RamConfig={ram}\nSeedIndex={seed}\nBenchIndex={bench}\n"
     text += "[FD-502]\n" + "".join(f"Disk#{i}={p}\n" for i,p in enumerate(mounted) if p is not None)
     text += "[FD-502 AutoSequence]\nMemoryAddress=32512\nWrap=1\nCurrentEntry=0\n"
     text += f"PlaylistCount={len(entries)}\n" + "".join(f"Entry{i+1:03}={p}\n" for i,p in enumerate(entries))
@@ -34,7 +35,13 @@ with tempfile.TemporaryDirectory(prefix="edb-guest-") as tmp:
     root = pathlib.Path(tmp)
     a,b = root/"a.dsk",root/"b.dsk"
     a.write_bytes(bytes([0x31])*161280); b.write_bytes(bytes([0x42])*161280)
-    run(root,"native-guest",[a,b])
+    # Populate all values involved in the boot collision with valid entries.
+    extras = []
+    for i in range(3,129):
+        extra = root/f"entry-{i:03}.dsk"
+        extra.write_bytes(bytes([i])*161280)
+        extras.append(extra)
+    run(root,"native-guest",[a,b]+extras)
     assert a.read_bytes()==bytes([0x31])*161280
     assert b.read_bytes()==bytes([0x42])*161280
     for name,digest in hashes.items():
@@ -48,4 +55,19 @@ with tempfile.TemporaryDirectory(prefix="edb-guest-") as tmp:
     # Duplicate TOOLS under a different path to avoid exclusive-open conflict.
     seed = root/"playlist-tools.dsk"
     seed.write_bytes((root/"tools.dsk").read_bytes())
-    run(root,"release-boot",[seed,root/"bench.dsk"],[root/"boot.dsk",root/"tools.dsk",None,seed],True)
+    # Independent disposable copies for each configuration. The large
+    # playlist makes the accidental $66/$7E commands valid indices.
+    run(root,"release-boot-8mib",[seed,root/"bench.dsk"]+extras,
+        [root/"boot.dsk",root/"tools.dsk",None,seed],True)
+    other = root/"release-512k"
+    other.mkdir()
+    for name in hashes:
+        # Re-download original bytes, never reuse guest-modified working media.
+        with urllib.request.urlopen(release+f"EDB_v15_512k_{name}.dsk",timeout=60) as response:
+            data=response.read()
+        assert hashlib.sha256(data).hexdigest()==hashes[name]
+        (other/(name+".dsk")).write_bytes(data)
+    seed512=other/"playlist-tools.dsk"
+    seed512.write_bytes((other/"tools.dsk").read_bytes())
+    run(other,"release-boot-512k-reversed",[other/"bench.dsk",seed512]+extras,
+        [other/"boot.dsk",other/"tools.dsk",None,seed512],True,ram=1,seed=2,bench=1)

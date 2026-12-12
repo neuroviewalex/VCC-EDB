@@ -2,6 +2,7 @@
 // Uses production CPU, MMU, scheduler and cartridge entry points.
 #include <initializer_list>
 #include <cstring>
+#include "../edbcommandinstall.h"
 extern FILE* EdbWatchTrace;
 extern unsigned EdbWatchTraceCount;
 static int RunEdbQualification(const char* report)
@@ -33,7 +34,8 @@ static int RunEdbQualification(const char* report)
 		for (unsigned i=0;i<n;++i) RenderFrame(&EmuState);
 	};
 	CalibrateThrottle();
-	EmuState.RamSize = 3;
+	EmuState.RamSize = static_cast<unsigned char>(
+		Setting().read("Qualification","RamConfig",3));
 	EmuState.OverclockFlag = 1;
 	EmuState.DoubleSpeedMultiplyer = 140;
 	EmuState.FrameSkip = 1;
@@ -71,9 +73,11 @@ static int RunEdbQualification(const char* report)
 			PakCpuMemoryWrite(0,0x7f02);
 			return valid ? static_cast<int>(entry) : -1;
 		};
+		const int seedIndex=Setting().read("Qualification","SeedIndex",1);
+		const int benchIndex=Setting().read("Qualification","BenchIndex",2);
 		const int entryBeforeBoot=mounted();
 		fprintf(out,"OBSERVE pre-boot mounted=%d\n",entryBeforeBoot);
-		check(entryBeforeBoot==1,"release fixture initially mounts TOOLS");
+		check(entryBeforeBoot==seedIndex,"release fixture initially mounts TOOLS");
 		pacedFrames(120);
 		fprintf(out,"OBSERVE after ROM startup mounted=%d\n",mounted());
 		// The released VER.BAS checks ASCII EDB at $6FF8..$6FFA.
@@ -115,9 +119,13 @@ static int RunEdbQualification(const char* report)
 			};
 			observe("boot");
 			check(currentEntry()==entryBeforeBoot,"boot preserves initial playlist media");
+			bool tableIntact=true;
+			for(unsigned i=0;i<sizeof(edb::command_table);++i)
+				tableIntact=tableIntact && MemRead8(edb::command_table_start+i)==edb::command_table[i];
+			check(tableIntact,"released COMMANDS.DRV dispatch table remains byte-exact");
 			command("AUTORUN OFF\n",120); observe("autorun-off");
 			command("CD BENCH\n",240); observe("cd-bench");
-			check(currentEntry()==2,"released EDB CD BENCH selected playlist entry");
+			check(currentEntry()==benchIndex,"released EDB CD BENCH selected playlist entry");
 			const unsigned routeA=MemRead8(0x632a), routeB=MemRead8(0x632b);
 			fprintf(out,"OBSERVE CD BENCH cache ownership %02x %02x\n",routeA,routeB);
 			check(routeA==0xa5 && routeB==0x5a &&
@@ -126,12 +134,14 @@ static int RunEdbQualification(const char* report)
 			command("CD 0\n",240); observe("cd-0");
 			check(MemRead8(0x632a)==0 && MemRead8(0x632b)==0 &&
 				MemRead8(0x5d3b)==3 && MemRead8(0x5d99)==3 && MemRead8(0x78ff)==3 &&
-				currentEntry()==2,"CD 0 restores D3 cache while preserving mounted BENCH");
-			command("SEQ 1\n",180); observe("seq-1");
-			check(currentEntry()==1,"released EDB SEQ 1 mounts first entry");
+				currentEntry()==benchIndex,"CD 0 restores D3 cache while preserving mounted BENCH");
+			char seqCommand[32];
+			sprintf(seqCommand,"SEQ %d\n",seedIndex);
+			command(seqCommand,180); observe("seq-seed");
+			check(currentEntry()==seedIndex,"released EDB SEQ mounts requested entry");
 			// Repeat named navigation after SEQ to catch stale current entries.
 			command("CD BENCH\n",240); observe("cd-bench-repeat");
-			check(currentEntry()==2,"repeat CD BENCH after SEQ");
+			check(currentEntry()==benchIndex,"repeat CD BENCH after SEQ");
 			command("CD 0\n",240); observe("cd-0-repeat");
 			check(MemRead8(0x632a)==0 && MemRead8(0x632b)==0 &&
 				MemRead8(0x5d3b)==3 && MemRead8(0x5d99)==3 && MemRead8(0x78ff)==3,
@@ -175,6 +185,37 @@ static int RunEdbQualification(const char* report)
 		}
 		store(0x7f02,0);
 		store(0xff40,0);
+		// The real command-table installer must never emit cartridge writes,
+		// even when values 102 and 126 are valid playlist entries.
+		store(0x7f00,1); PakTimer();
+		store(0x7f02,0xed);
+		unsigned char generation=0, current=0;
+		PakCpuMemoryRead(0x7f07,&generation);
+		store(0x7f02,0);
+		MemWrite8(0x45,0x6ff8); MemWrite8(0x44,0x6ff9); MemWrite8(0x42,0x6ffa);
+		for(unsigned i=0;i<sizeof(edb::command_table);++i) {
+			store(edb::command_table_start+i,edb::command_table[i]);
+			PakTimer();
+		}
+		bool exact=true;
+		for(unsigned i=0;i<sizeof(edb::command_table);++i)
+			exact=exact && MemRead8(edb::command_table_start+i)==edb::command_table[i];
+		check(exact,"COMMANDS.DRV table installed without changing bytes");
+		PakCpuMemoryWrite(0xed,0x7f02);
+		unsigned char after=0;
+		PakCpuMemoryRead(0x7f07,&after); PakCpuMemoryRead(0x7f01,&current);
+		check(after==generation && current==1,"installer never enqueues legacy playlist requests");
+		PakCpuMemoryWrite(0,0x7f02);
+		store(0x7f00,102); PakTimer();
+		PakCpuMemoryWrite(0xed,0x7f02);
+		PakCpuMemoryRead(0x7f01,&current);
+		check(current==102,"ordinary legacy selection 102 remains functional");
+		PakCpuMemoryWrite(0,0x7f02);
+		store(0x7f01,126); PakTimer();
+		PakCpuMemoryWrite(0xed,0x7f02);
+		PakCpuMemoryRead(0x7f01,&current);
+		check(current==101,"legacy previous accepts original nonzero data");
+		PakCpuMemoryWrite(0,0x7f02);
 		// 10-bit MMU bank mapping, using actual guest writes through GIME.
 		// Code stays in bank 57; data is at offset $1000, never overwriting it.
 		store(0xff90,0x40); store(0xff91,0);
