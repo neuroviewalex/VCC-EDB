@@ -137,8 +137,10 @@ with tempfile.TemporaryDirectory(prefix='vcc-edb-test-') as temp:
         malformed=bytes([0xfe,0,0,1,1,0xf7,0xfb])+bytes([0x99])*256+bytes([0xf7])
         malformed+=bytes([0xfe,0,0,19,1,0xf7])
         for value in malformed.ljust(6272,b'\x4e'): write_port(0x4b,value)
-        heartbeat()
-        assert read_port(0x48)&4, "malformed format must fail"
+        for _ in range(8):
+            heartbeat()
+            if not read_port(0x48)&1: break
+        assert not read_port(0x48)&1 and read_port(0x48)&4, "malformed format must fail"
         assert sector()==bytes([0x42])*256
         # Single-sector register is retained; multi-sector read continues.
         assert read_port(0x4a)==1
@@ -217,13 +219,19 @@ with tempfile.TemporaryDirectory(prefix='vcc-edb-format-') as temp:
         track=b''.join(bytes([0xfe,0,0,i,1,0xf7,0xfb])+bytes([i])*256+bytes([0xf7])
                        for i in range(1,19))
         for value in track.ljust(6272,b'\x4e'): write_port(0x4b,value)
-        heartbeat()
+        for _ in range(8):
+            heartbeat()
+            if not read_port(0x48)&1: break
         assert not read_port(0x48)&5, "complete format failed"
         assert sector()==bytes([1])*256
         write_port(0x4a,1); write_port(0x48,0xb0)
         for i in (0x71,0x72):
+            expected_sector=read_port(0x4a)+1
             for _ in range(256): write_port(0x4b,i)
-            heartbeat()
+            for _ in range(8):
+                heartbeat()
+                if read_port(0x4a)==expected_sector: break
+            assert read_port(0x4a)==expected_sector and read_port(0x48)&1
         assert read_port(0x4a)==3 and read_port(0x48)&1
         write_port(0x48,0xd0)
         assert not read_port(0x48)&1
