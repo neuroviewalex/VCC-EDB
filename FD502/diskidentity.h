@@ -15,7 +15,8 @@ inline std::string normalize(const std::string& path) {
     return path;
 }
 inline bool samePath(const std::string& a,const std::string& b) {
-    return !a.empty() && !b.empty() && _stricmp(normalize(a).c_str(),normalize(b).c_str())==0;
+    return !a.empty() && !b.empty() &&
+        (_stricmp(a.c_str(),b.c_str())==0 || _stricmp(normalize(a).c_str(),normalize(b).c_str())==0);
 }
 inline HANDLE metadata(const std::string& path) {
     if (path.empty() || path[0]=='*') return INVALID_HANDLE_VALUE;

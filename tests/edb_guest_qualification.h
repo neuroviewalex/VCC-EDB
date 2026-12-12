@@ -301,6 +301,25 @@ static int RunEdbQualification(const char* report)
 		check(EdbQualification.audioEvents==44100,"exact 44.1 kHz guest sample deadlines");
 		check(EdbQualification.audioSamples==44100 && EdbQualification.audioFieldErrors==0,
 			"actual guest audio buffer receives exactly 735 samples per field");
+		// Halt at a field boundary. No host pause may advance guest
+		// scanlines, PCM samples, or pending AutoSequence requests.
+		EmuState.Debugger.Halt();
+		PakCpuMemoryWrite(0xed,0x7f02);
+		PakCpuMemoryWrite(1,0x7f00);
+		EdbQualification={}; frames(4);
+		unsigned char pausedStatus=0;
+		PakCpuMemoryRead(0x7f03,&pausedStatus);
+		check(EdbQualification.ticks==0 && EdbQualification.lines==0 &&
+			EdbQualification.audioEvents==0 && pausedStatus==1,
+			"halt freezes guest time and FD502 pending request");
+		EmuState.Debugger.QueueRun();
+		frames(1); // debugger consumes the queued run, no guest field yet
+		check(!EmuState.Debugger.IsHalted(),"debugger resume command processed");
+		EdbQualification={}; frames(1);
+		PakCpuMemoryRead(0x7f03,&pausedStatus);
+		check(EdbQualification.lines==262 && EdbQualification.audioEvents==735 &&
+			pausedStatus==2,"resume restores field cadence and services request");
+		PakCpuMemoryWrite(0,0x7f02);
 		store(0xff96,1);
 		check(EmuState.CPUCurrentSpeed>125.284 && EmuState.CPUCurrentSpeed<125.285,
 			"EDB immune to extra turbo multiplier");

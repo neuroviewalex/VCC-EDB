@@ -1088,14 +1088,16 @@ unsigned char GetBytefromSector ()
 	else
 	{
 //		WriteLog("READSECTOR DONE",0);
-		StatusReg=READY;
-		CommandDone();
-		if (LostDataFlag==1)
-		{
-			StatusReg=LOSTDATA;
+		if (!LostDataFlag && MSectorFlag && SectorReg!=255) {
+			++SectorReg;
+			TransferBufferIndex=TransferBufferSize=0;
+			IOWaiter=0;
+			StatusReg=BUSY|DRQ;
+		} else {
+			StatusReg=LostDataFlag?LOSTDATA:READY;
 			LostDataFlag=0;
+			CommandDone();
 		}
-		SectorReg++;
 	}
 	return RetVal;
 }
@@ -1260,9 +1262,15 @@ unsigned char WriteBytetoSector (unsigned char Tmp)
 			RetVal=WriteSector(Side,gVirtualDrive[CurrentDisk].HeadPosition,SectorReg,TransferBuffer,TransferBufferSize);
 			if (RetVal != TransferBufferSize) StatusReg=LOSTDATA;
 		}
-		CommandDone();	
+		if (StatusReg==READY && MSectorFlag && SectorReg!=255) {
+			++SectorReg;
+			TransferBufferIndex=TransferBufferSize=0;
+			IOWaiter=0;
+			StatusReg=BUSY|DRQ;
+		} else {
+			CommandDone();
+		}
 		LostDataFlag=0;
-		SectorReg++;
 	}
 	else
 	{

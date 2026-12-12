@@ -225,6 +225,12 @@ float RenderFrame (SystemState *RFState)
 	// Latch field geometry for EDB timing. Mode changes can still update
 	// the drawing registers, but cannot shorten or lengthen this field.
 	const bool fixedField = EdbProfile();
+	// A halted debugger still receives queued commands and updates, but
+	// cannot run peripheral heartbeats or advance the synthetic keyboard.
+	if (fixedField && RFState->Debugger.IsHalted()) {
+		RFState->Debugger.Update();
+		return CalculateFPS();
+	}
 	const unsigned fieldTopOff = TopOffScreen, fieldTop = TopBoarder;
 	const unsigned fieldActive = LinesperScreen, fieldBottom = BottomBoarder;
 	const unsigned fieldEnd = edbclock::trailing_blank(fieldTopOff, fieldTop,
@@ -252,7 +258,7 @@ float RenderFrame (SystemState *RFState)
 	}
 
 	// VSYNC goes High
-	VSYNC(1);
+	if (!fixedField || !RFState->Debugger.IsHalted()) VSYNC(1);
 
 	// Three lines of blank after VSYNC goes high
 	for (RFState->LineCounter = 0; RFState->LineCounter < 3; RFState->LineCounter++)
@@ -316,6 +322,12 @@ float RenderFrame (SystemState *RFState)
 	case 1:
 		FlushCassetteBuffer(CassBuffer,&CassIndex);
 		break;
+	}
+	if (fixedField && RFState->Debugger.IsHalted()) {
+		// Do not submit a partial paused field as a normal audio buffer.
+		AudioIndex=0;
+		RFState->Debugger.Update();
+		return CalculateFPS();
 	}
 #ifdef VCC_EDB_QUALIFICATION
 	EdbQualification.audioSamples += AudioIndex;
@@ -434,6 +446,7 @@ DisplayDetails GetDisplayDetails(const int clientWidth, const int clientHeight)
 
 _inline void HLINE()
 {
+	if (EdbProfile() && EmuState.Debugger.IsHalted()) return;
 	AdvanceGuestPasteLine();
 #ifdef VCC_EDB_QUALIFICATION
 	++EdbQualification.lines;
@@ -446,10 +459,11 @@ _inline void HLINE()
 	{
 		const auto slice = edbRaster.next();
 		EdbCPUCycle(slice.active);
+		if (EmuState.Debugger.IsHalted()) return;
 		HSYNC(0);
 		PakTimer();
 		EdbCPUCycle(slice.sync);
-		HSYNC(1);
+		if (!EmuState.Debugger.IsHalted()) HSYNC(1);
 		return;
 	}
 	CPUCycle(NanosPerLine - HSYNCWidthInNanos);
@@ -504,14 +518,11 @@ static void EdbCPUCycle(edbclock::Tick remaining)
 		edbCpuRunning = true;
 		const int unused = requested > 0 ? CPUExec(requested) : 0;
 		edbCpuRunning = false;
-		if (EmuState.Debugger.IsHalted())
-		{
-			// A host pause must not create a backlog of executable CPU time.
-			edbTimeline.reset();
-			break;
-		}
+		const bool halted=EmuState.Debugger.IsHalted();
+		// Retain executed instruction time even if the debugger stops
+		// inside this slice; do not charge the unexecuted remainder.
 		const auto elapsed = edbTimeline.finish(step, cycleTicks, requested, unused,
-			EdbCpuYieldRequested);
+			EdbCpuYieldRequested || halted);
 #ifdef VCC_EDB_QUALIFICATION
 		EdbQualification.ticks += elapsed;
 		EdbQualification.cycles += static_cast<unsigned long long>(requested - unused);

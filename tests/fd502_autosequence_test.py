@@ -140,6 +140,17 @@ with tempfile.TemporaryDirectory(prefix='vcc-edb-test-') as temp:
         heartbeat()
         assert read_port(0x48)&4, "malformed format must fail"
         assert sector()==bytes([0x42])*256
+        # Single-sector register is retained; multi-sector read continues.
+        assert read_port(0x4a)==1
+        write_port(0x48,0x90)
+        assert bytes(read_port(0x4b) for _ in range(256))==bytes([0x42])*256
+        heartbeat()
+        assert read_port(0x4a)==2 and read_port(0x48)&1
+        assert bytes(read_port(0x4b) for _ in range(256))==bytes([0x42])*256
+        heartbeat()
+        assert read_port(0x4a)==3
+        write_port(0x48,0xd0)
+        assert not read_port(0x48)&1
         # A complete sector write finishes without an extra guest byte.
         write_port(0x49, 0); write_port(0x4a, 1); write_port(0x48, 0xa0)
         for _ in range(256): write_port(0x4b, 0x73)
@@ -185,3 +196,118 @@ with tempfile.TemporaryDirectory(prefix='vcc-edb-init-') as temp:
     finally:
         terminate()
     assert disk.read_bytes()==bytes([0x55])*161280
+
+# Complete track formatting and multi-sector writing on independent media.
+with tempfile.TemporaryDirectory(prefix='vcc-edb-format-') as temp:
+    root=pathlib.Path(temp); disk=root/'format.dsk'
+    disk.write_bytes(bytes([0x33])*161280)
+    ini=root/'test.ini'
+    ini.write_text('[FD-502 AutoSequence]\nMemoryAddress=32512\nWrap=1\nPlaylistCount=1\n'
+        f'Entry001={disk}\n',encoding='ascii')
+    if via_mpi:
+        with ini.open('a',encoding='ascii') as h:
+            h.write(f'\n[MPI]\nSWPOSITION=3\nSLOT4={fd502_path}\n')
+    init(0,str(ini).encode('mbcs'),None,C.byref(cb))
+    try:
+        if via_mpi: write_port(0x7f,0xff)
+        poke(0xed,BASE+2)
+        assert peek(1)==1
+        write_port(0x40,0x48); write_port(0x49,0)
+        write_port(0x48,0xf0)
+        track=b''.join(bytes([0xfe,0,0,i,1,0xf7,0xfb])+bytes([i])*256+bytes([0xf7])
+                       for i in range(1,19))
+        for value in track.ljust(6272,b'\x4e'): write_port(0x4b,value)
+        heartbeat()
+        assert not read_port(0x48)&5, "complete format failed"
+        assert sector()==bytes([1])*256
+        write_port(0x4a,1); write_port(0x48,0xb0)
+        for i in (0x71,0x72):
+            for _ in range(256): write_port(0x4b,i)
+            heartbeat()
+        assert read_port(0x4a)==3 and read_port(0x48)&1
+        write_port(0x48,0xd0)
+        assert not read_port(0x48)&1
+        print('PASS validated complete track format and multi-sector write')
+    finally:
+        terminate()
+    expected=bytes([0x71])*256+bytes([0x72])*256+b''.join(bytes([i])*256 for i in range(3,19))
+    assert disk.read_bytes()==expected+bytes([0x33])*(161280-4608)
+
+# R8: actual production modal dialog, not a synthetic INI save operation.
+# The direct cartridge API exposes the same menu handler used by VCC.
+if not via_mpi:
+    import threading
+    import time
+    import os
+    from ctypes import wintypes as WT
+    u=C.WinDLL('user32',use_last_error=True)
+    enum_cb=C.WINFUNCTYPE(WT.BOOL,WT.HWND,WT.LPARAM)
+    u.EnumThreadWindows.argtypes=[WT.DWORD,enum_cb,WT.LPARAM]
+    u.GetWindowTextW.argtypes=[WT.HWND,WT.LPWSTR,C.c_int]
+    u.GetDlgItem.argtypes=[WT.HWND,C.c_int]; u.GetDlgItem.restype=WT.HWND
+    u.SendMessageTimeoutW.argtypes=[WT.HWND,WT.UINT,WT.WPARAM,WT.LPARAM,WT.UINT,WT.UINT,C.POINTER(C.c_size_t)]
+    u.SendMessageTimeoutW.restype=C.c_ssize_t
+    u.PostMessageW.argtypes=[WT.HWND,WT.UINT,WT.WPARAM,WT.LPARAM];u.PostMessageW.restype=WT.BOOL
+    menu=bind('PakMenuItemClicked',[B])
+    def msg(hwnd,code,w=0,l=0):
+        result=C.c_size_t()
+        assert u.SendMessageTimeoutW(hwnd,code,w,l,2,3000,C.byref(result)), 'dialog message timeout'
+        return result.value
+    def dialog():
+        worker=threading.Thread(target=menu,args=(19,),daemon=True)
+        worker.start()
+        for _ in range(100):
+            found=[]
+            @enum_cb
+            def inspect(hwnd,_):
+                title=C.create_unicode_buffer(256)
+                u.GetWindowTextW(hwnd,title,256)
+                if title.value=='Drive 3 AutoSequence Playlist': found.append(hwnd)
+                return True
+            if worker.native_id: u.EnumThreadWindows(worker.native_id,inspect,0)
+            if found: return worker,found[0]
+            if not worker.is_alive(): break
+            time.sleep(.05)
+        print('FAIL actual playlist dialog unavailable or closed unexpectedly',flush=True)
+        os._exit(1)
+    def click(hwnd,control):
+        assert u.PostMessageW(hwnd,0x111,control,0)
+    def close(worker,hwnd,control):
+        click(hwnd,control)
+        worker.join(5)
+        if worker.is_alive():
+            print('FAIL modal playlist dialog did not close',flush=True);os._exit(1)
+    with tempfile.TemporaryDirectory(prefix='vcc-edb-gui-') as temp:
+        root=pathlib.Path(temp);a=root/'a.dsk';b=root/'b.dsk'
+        a.write_bytes(bytes([0x11])*161280);b.write_bytes(bytes([0x22])*161280)
+        ini=root/'test.ini'
+        ini.write_text('[FD-502 AutoSequence]\nMemoryAddress=32512\nWrap=1\nPlaylistCount=2\n'
+                       f'Entry001={a}\nEntry002={b}\n',encoding='ascii')
+        init(0,str(ini).encode('mbcs'),None,C.byref(cb))
+        try:
+            poke(0xed,BASE+2); assert peek(1)==1
+            worker,hwnd=dialog()
+            lb=u.GetDlgItem(hwnd,1038);assert lb and msg(lb,0x18b)==2
+            msg(lb,0x186,0); click(hwnd,1040) # remove from draft
+            # Message queue barrier: the posted command must finish.
+            for _ in range(50):
+                if msg(lb,0x18b)==1: break
+                time.sleep(.02)
+            assert msg(lb,0x18b)==1
+            close(worker,hwnd,2) # Cancel
+            assert peek(2)==2 and peek(1)==1
+            menu(18) # eject FD3 through actual menu command
+            assert peek(1)==0
+            worker,hwnd=dialog();lb=u.GetDlgItem(hwnd,1038)
+            assert msg(lb,0x18b)==2
+            msg(lb,0x186,1);click(hwnd,1041) # move B up
+            time.sleep(.1)
+            close(worker,hwnd,1) # Save, seeds empty FD3
+            poke(0xed,BASE+2)
+            assert peek(1)==1 and peek(2)==2 and sector()==bytes([0x22])*256
+            request(2,2,2)
+            assert sector()==bytes([0x11])*256
+            print('PASS actual AutoSequence modal Cancel, reorder, eject and Save with FD3 initialization')
+        finally:
+            terminate()
+        assert a.read_bytes()==bytes([0x11])*161280 and b.read_bytes()==bytes([0x22])*161280
