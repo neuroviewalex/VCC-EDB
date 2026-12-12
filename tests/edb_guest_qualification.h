@@ -365,7 +365,21 @@ static int RunEdbQualification(const char* report)
 		unsigned char mountedBefore=0;
 		PakCpuMemoryRead(0x7f01,&mountedBefore);
 		PakCpuMemoryWrite(0,0x7f02);
+		// Reset in the middle of a shifted synthetic key-down. No stale
+		// key or command tail may survive into the reset execution context.
+		const auto throttleBefore=SetSpeedThrottle(QUERY);
+		const auto keyboardIdle=vccKeyboardGetScan(0)&0x7f;
+		QueueText("CD BENCH\n");
+		for(unsigned line=0;line<524;++line) AdvanceGuestPasteLine();
+		check(GetPaste() && (vccKeyboardGetScan(0)&0x7f)!=keyboardIdle,
+			"reset fixture has a synthetic key held");
 		SoftReset();
+		check(!GetPaste() && SetSpeedThrottle(QUERY)==throttleBefore &&
+			(vccKeyboardGetScan(0)&0x7f)==keyboardIdle,
+			"soft reset cancels queued input and releases held synthetic keys");
+		for(unsigned line=0;line<6*262;++line) AdvanceGuestPasteLine();
+		check(!GetPaste() && (vccKeyboardGetScan(0)&0x7f)==keyboardIdle,
+			"cancelled command cannot resume after reset");
 		check(CPUGetState().PC==MemRead16(0xfffe),"soft reset fetches restored ROM reset vector");
 		check(GetMem(700*8192+0x1000)==physicalBefore,"soft reset preserves expanded physical RAM");
 		check(!CPUGetState().IsNative6309,"reset clears native CPU mode");
@@ -385,6 +399,12 @@ static int RunEdbQualification(const char* report)
 			sameSector=sameSector && PakReadPort(0x4b)==expected;
 		PakTimer(); PakWritePort(0x40,0);
 		check(sameSector,"soft reset preserves actual mounted sector bytes");
+		QueueText("SEQ 1\n");
+		for(unsigned line=0;line<524;++line) AdvanceGuestPasteLine();
+		check(GetPaste(),"hard reset fixture has queued input");
+		DoHardReset(&EmuState);
+		check(!GetPaste() && (vccKeyboardGetScan(0)&0x7f)==keyboardIdle,
+			"hard reset cancels pending synthetic input");
 	}
 	// Test the real DirectSound backend when a playback endpoint exists.
 	// A headless runner without one is explicitly SKIP, never PASS.

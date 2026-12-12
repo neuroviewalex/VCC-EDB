@@ -89,3 +89,4 @@ bool GetPaste();
 void SetPaste(bool);
 void PasteIntoQueue(const std::string& txt);
 void AdvanceGuestPasteLine();
+void CancelPasteOnReset();

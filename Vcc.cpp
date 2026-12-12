@@ -841,7 +841,8 @@ void SetupClock()
 }
 
 void DoHardReset(SystemState* const HRState)
-{	
+{
+	CancelPasteOnReset();
 	HRState->RamBuffer=MmuInit(HRState->RamSize);	//Alocate RAM/ROM & copy ROM Images from source
 	HRState->WRamBuffer=(unsigned short *)HRState->RamBuffer;
 
@@ -898,6 +899,7 @@ void DoHardReset(SystemState* const HRState)
 
 void SoftReset()
 {
+	CancelPasteOnReset();
 	// Establish the ROM/MMU and device reset state before fetching VRESET.
 	// Soft reset still preserves physical RAM and mounted media.
 	MmuReset();

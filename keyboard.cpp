@@ -656,3 +656,23 @@ void AdvanceGuestPasteLine()
 	pasteLines=0;
 	GetNextScanInPasteQueue();
 }
+
+ // Machine reset cancels synthetic keyboard activity rather than allowing
+ // queued commands from the previous execution context to reach BASIC.
+void CancelPasteOnReset()
+{
+	if (!pasting && CurrentPasteState==PasteState::Idle) return;
+	if (CurrentPasteState==PasteState::KeyUp && !PasteInputQueue.empty())
+		vccKeyboardHandleKey(PasteInputQueue.front(),kEventKeyUp);
+	if (ShiftPaste) vccKeyboardHandleKey(0x36,kEventKeyUp);
+	if (CtrlPaste) vccKeyboardHandleKey(0x1D,kEventKeyUp);
+	ShiftPaste=CtrlPaste=false;
+	while (!PasteInputQueue.empty()) PasteInputQueue.pop();
+	if (!guestTimedPaste) SetSpeedThrottle(CurrentThrottle);
+	guestTimedPaste=false;
+	pasteLines=0;
+	CurrentPasteState=PasteState::Idle;
+	SetPaste(false);
+	vccKeyboardBuildRuntimeTable(static_cast<keyboardlayout_e>(GetKeyboardLayout()));
+	_vccKeyboardUpdateRolloverTable();
+}
