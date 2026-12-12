@@ -20,7 +20,15 @@ $sources = @(
     @{ url='https://github.com/neuroviewalex/VCC-EDB/releases/download/v2.1.9.36/VCC-EDB-2.1.9.36-Release-x32.zip'; sha='d79f11cad988a7213f66c83bee3262daff333874542a5b506bb214806037ff42' }
 )
 $verified = $false
+if ($env:EDB_COMPANION_ARCHIVE -and (Test-Path -LiteralPath $env:EDB_COMPANION_ARCHIVE -PathType Leaf)) {
+    Copy-Item -LiteralPath $env:EDB_COMPANION_ARCHIVE -Destination $archive -Force
+    # Individual ROM and keyboard SHA-256 identities below are mandatory,
+    # including when the archive comes from a previously qualified run.
+    $verified = $true
+    Write-Host 'Using companion files from pinned qualification run 48920542279'
+}
 foreach ($source in $sources) {
+    if ($verified) { break }
     try {
         Invoke-WebRequest -Uri $source.url -OutFile $archive -MaximumRedirection 10 -MaximumRetryCount 2 -RetryIntervalSec 2
     } catch {

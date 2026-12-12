@@ -8,6 +8,7 @@ on:
     branches: ['main', '*']
 permissions:
   contents: read
+  actions: read
 jobs:
   clock-test:
     runs-on: ubuntu-latest
@@ -85,12 +86,29 @@ jobs:
               assert b[off:off+4] == b'PE\x00\x00', p
               assert struct.unpack_from('<H',b,off+4)[0] == ${{ matrix.machine }}, p
               print('Verified:', p.name)
+      - name: Retrieve previously qualified companion archive
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: VCC-EDB-2.1.9.36-Release-x64
+          run-id: 48920542279
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/pinned-edb-companions
+      - name: Retrieve exact released EDB disk tree
+        uses: actions/checkout@v4
+        continue-on-error: true
+        with:
+          repository: neuroviewalex/Enhanced-DOS-BASIC-for-CoCo3
+          ref: b3148f290f3ac1414d69bcb97a940f79b5012c95
+          path: pinned-edb-disks
+          persist-credentials: false
       - name: Verify EXE version and package EDB companions
         shell: pwsh
         run: |
           $root = '__bin/${{ matrix.output }}/Release'
           $v = (Get-Item "$root/vcc.exe").VersionInfo
           if ($v.FileVersion -ne $env:VCC_VERSION -or $v.ProductVersion -ne $env:VCC_VERSION) { throw "Wrong EXE version: $($v.FileVersion) / $($v.ProductVersion)" }
+          $env:EDB_COMPANION_ARCHIVE = "$env:RUNNER_TEMP/pinned-edb-companions/VCC-EDB-2.1.9.36-Release-x64.zip"
           ./scripts/PackageEdBCompanions.ps1 -Platform '${{ matrix.output }}'
           $zip = "VCC-EDB-$env:VCC_VERSION-Release-${{ matrix.suffix }}.zip"
           Compress-Archive -Path "$root/*" -DestinationPath $zip -Force
@@ -101,6 +119,7 @@ jobs:
           $root = '__bin/${{ matrix.output }}/Release'
           Copy-Item "$env:RUNNER_TEMP/vcc-qualification.exe" "$root/vcc-qualification.exe"
           try {
+            $env:EDB_RELEASE_DISKS = (Join-Path $PWD 'pinned-edb-disks')
             python tests/run_edb_guest_qualification.py "$root/vcc-qualification.exe" guest-evidence
             if ($LASTEXITCODE -ne 0) { throw 'Guest qualification failed' }
           } finally {

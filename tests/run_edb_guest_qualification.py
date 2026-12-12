@@ -1,5 +1,6 @@
 """Run isolated native emulator tests; never modify distributed disks."""
 import hashlib
+import os
 import pathlib
 import subprocess
 import sys
@@ -15,6 +16,18 @@ hashes = {
     "tools": "28f1fdc5ac24bd7227666545381facce2e50a0f8aded441d48ba90f1a4c75f60",
     "bench": "8998a5f1a5d6560fe52de27a998052eb3fd373c8fd42f36aa448a663812caa13",
 }
+def original_disk(name):
+    filename = f"EDB_v15_512k_{name}.dsk"
+    directory = os.environ.get("EDB_RELEASE_DISKS")
+    local = pathlib.Path(directory) / filename if directory else None
+    if local and local.is_file():
+        data = local.read_bytes()
+    else:
+        with urllib.request.urlopen(release + filename, timeout=60) as response:
+            data = response.read()
+    assert hashlib.sha256(data).hexdigest() == hashes[name], name
+    return data
+
 def run(root, name, entries, mounted=(), boot=False, ram=3, seed=1, bench=2):
     ini = root / (name + ".ini")
     report = out / (name + ".txt")
@@ -46,9 +59,7 @@ with tempfile.TemporaryDirectory(prefix="edb-guest-") as tmp:
     assert b.read_bytes()==bytes([0x42])*161280
     for name,digest in hashes.items():
         p=root/(name+".dsk")
-        with urllib.request.urlopen(release+f"EDB_v15_512k_{name}.dsk",timeout=60) as response:
-            data=response.read()
-        assert hashlib.sha256(data).hexdigest()==digest, name
+        data=original_disk(name)
         p.write_bytes(data)
         print("Verified release disk:",name,digest,flush=True)
     # CDSEQ requires a real current FD3 playlist entry before a search.
@@ -62,10 +73,8 @@ with tempfile.TemporaryDirectory(prefix="edb-guest-") as tmp:
     other = root/"release-512k"
     other.mkdir()
     for name in hashes:
-        # Re-download original bytes, never reuse guest-modified working media.
-        with urllib.request.urlopen(release+f"EDB_v15_512k_{name}.dsk",timeout=60) as response:
-            data=response.read()
-        assert hashlib.sha256(data).hexdigest()==hashes[name]
+        # Re-read immutable verified originals; never reuse guest-modified media.
+        data=original_disk(name)
         (other/(name+".dsk")).write_bytes(data)
     seed512=other/"playlist-tools.dsk"
     seed512.write_bytes((other/"tools.dsk").read_bytes())
