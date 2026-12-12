@@ -319,3 +319,24 @@ if not via_mpi:
         finally:
             terminate()
         assert a.read_bytes()==bytes([0x11])*161280 and b.read_bytes()==bytes([0x22])*161280
+
+# Blank persisted slots must never renumber later SEQ indices.
+with tempfile.TemporaryDirectory(prefix='vcc-edb-hole-') as temp:
+    root=pathlib.Path(temp); disk=root/'third.dsk'
+    disk.write_bytes(bytes([0x61])*161280)
+    ini=root/'test.ini'
+    ini.write_text('[FD-502 AutoSequence]\nMemoryAddress=32512\nWrap=1\nPlaylistCount=3\n'
+                   f'CurrentEntry=1\nEntry003={disk}\n',encoding='ascii')
+    if via_mpi:
+        with ini.open('a',encoding='ascii') as h: h.write(f'\n[MPI]\nSWPOSITION=3\nSLOT4={fd502_path}\n')
+    init(0,str(ini).encode('mbcs'),None,C.byref(cb))
+    try:
+        if via_mpi: write_port(0x7f,0xff)
+        poke(0xed,BASE+2)
+        assert peek(2)==3 and peek(1)==3
+        request(1,4,3); request(2,4,3); request(3,2,3)
+        assert sector()==bytes([0x61])*256
+        print('PASS missing INI entries preserve numbered slots and mounted media')
+    finally:
+        terminate()
+    assert disk.read_bytes()==bytes([0x61])*161280

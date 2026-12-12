@@ -894,8 +894,9 @@ static void LoadAutoSequenceConfig()
 		char key[32] = {};
 		sprintf(key, "Entry%03d", i);
 		std::string disk_path = Setting().read(AUTO_SEQUENCE_SECTION, key, "");
-		if (!disk_path.empty())
-			gAutoSequencePlaylist.push_back(fdidentity::normalize(disk_path));
+		// Missing INI keys represent unavailable slots. Do not renumber
+		// subsequent entries in the guest-visible SEQ index space.
+		gAutoSequencePlaylist.push_back(fdidentity::normalize(disk_path));
 	}
 
 	int current = Setting().read(AUTO_SEQUENCE_SECTION, "CurrentEntry", 0) - 1;
@@ -991,7 +992,7 @@ static bool InitializePlaylistMedia(bool allowReplacement)
 	const int count=static_cast<int>(gAutoSequencePlaylist.size());
 	for(int i=0;i<count;++i) {
 		const int target=preferred>=0 && preferred<count ? (preferred+i)%count : i;
-		if (!StageDrive3Image(gAutoSequencePlaylist[target])) continue;
+		if (gAutoSequencePlaylist[target].empty() || !StageDrive3Image(gAutoSequencePlaylist[target])) continue;
 		CommitStagedDrive3Image();
 		gAutoSequenceCurrentEntry=target;
 		gAutoSequenceStatus=0;
@@ -1066,6 +1067,12 @@ static void ProcessPendingAutoSequence()
 		}
 
 		target_path = gAutoSequencePlaylist[static_cast<size_t>(target)];
+		if (target_path.empty()) {
+			gAutoSequenceStatus=4;
+			gAutoSequenceInFlight=false;
+			++gAutoSequenceGeneration;
+			return;
+		}
 	}
 
 	// Recheck immediately before the media swap. If a command began since the
@@ -1133,7 +1140,8 @@ static void RefreshAutoSequenceList(HWND hDlg, const AutoSequenceDialogState& st
 	for (size_t i = 0; i < state.playlist.size(); ++i)
 	{
 		char row[MAX_PATH + 16] = {};
-		const std::string name = VCC::Util::GetFileNamePart(state.playlist[i]);
+		const std::string name = state.playlist[i].empty() ? "(missing entry)" :
+			VCC::Util::GetFileNamePart(state.playlist[i]);
 		sprintf(row, "%03u  %s", static_cast<unsigned int>(i + 1), name.c_str());
 		SendDlgItemMessage(hDlg, IDC_AS_PLAYLIST, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(row));
 	}
@@ -1239,6 +1247,7 @@ static void ImportAutoSequenceDirectory(HWND hDlg, AutoSequenceDialogState& stat
 		known.reserve(255);
 		for (const auto& path : state.playlist)
 		{
+			if (path.empty()) continue;
 			// Existing entries are retained even if a path can no longer be normalized.
 			try { known.push_back(NormalizeAutoSequencePath(fs::path(path))); }
 			catch (const fs::filesystem_error&) {}
