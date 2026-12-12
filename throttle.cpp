@@ -21,21 +21,21 @@ This file is part of VCC (Virtual Color Computer).
 #include "audio.h"
 #include "defines.h"
 #include "Vcc.h"
+#include "edbhosttiming.h"
+#include "edbclock.h"
 
 static _LARGE_INTEGER StartTime,EndTime,OneFrame,CurrentTime,SleepRes,TargetTime,OneMs;
 static _LARGE_INTEGER MasterClock,Now;
 static unsigned char FrameSkip=0;
 static float fMasterClock=0;
-static long long frameTickRemainder=0;
-static long long frameTickPhase=0;
+static edbhost::Pacer hostPacer;
 
 void CalibrateThrottle()
 {
 	timeBeginPeriod(1);	//Needed to get max resolution from the timer normally its 10Ms
 	QueryPerformanceFrequency(&MasterClock);
 	OneFrame.QuadPart = MasterClock.QuadPart / TARGETFRAMERATE;
-	frameTickRemainder = MasterClock.QuadPart % TARGETFRAMERATE;
-	frameTickPhase = 0;
+	hostPacer.reset(MasterClock.QuadPart);
 	TargetTime.QuadPart = 0;
 	OneMs.QuadPart=MasterClock.QuadPart/1000;
 	fMasterClock=(float)MasterClock.QuadPart;
@@ -51,22 +51,17 @@ void StartRender()
 void EndRender(unsigned char Skip)
 {
 	FrameSkip=Skip;
-	// Carry QPC division residual instead of losing a fraction each frame.
-	const auto phase = frameTickPhase + frameTickRemainder * FrameSkip;
-	const auto duration = OneFrame.QuadPart * FrameSkip + phase / TARGETFRAMERATE;
-	frameTickPhase = phase % TARGETFRAMERATE;
-	// Keep a bounded absolute deadline across small overruns. Re-anchor after
-	// a pause, large overrun, or unthrottled rendering; never build a backlog.
-	const auto lag = StartTime.QuadPart - TargetTime.QuadPart;
-	const auto anchor = TargetTime.QuadPart != 0 && lag >= 0 && lag < duration
-		? TargetTime.QuadPart : StartTime.QuadPart;
-	TargetTime.QuadPart = anchor + duration;
+	TargetTime.QuadPart = hostPacer.next(StartTime.QuadPart, FrameSkip);
 	return;
 }
 
 void CheckSound()
 {
-	// Lean on the sound card a bit for timing
+	// EDB has an independent host clock. Device lag must not stall
+	// guest raster/animation pacing; the output ring handles recovery.
+	if (EmuState.OverclockFlag &&
+		EmuState.DoubleSpeedMultiplyer == edbclock::multiplier) return;
+	// Retain legacy ordinary-profile audio throttling.
 	if (GetSoundStatus())
 	{
 		PurgeAuxBuffer();
@@ -126,7 +121,8 @@ float CalculateFPS()
 	// interval between FrameInterval frames in milliseconds as long long
 	auto intervalMS = (Now.QuadPart - lastNow.QuadPart) / OneMs.QuadPart;
 	auto intervalSeconds = (float)intervalMS / 1000.0f;
-	fps = (float)frameUpdateRate / intervalSeconds;
+	if (intervalSeconds > 0 && lastNow.QuadPart != 0)
+		fps = (float)frameUpdateRate / intervalSeconds;
 
 	frameCount = 0;
 	return fps;

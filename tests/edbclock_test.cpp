@@ -1,5 +1,6 @@
 #include "../edbclock.h"
 #include "../edbcommandinstall.h"
+#include "../edbhosttiming.h"
 #include <cassert>
 #include <cmath>
 #include <iostream>
@@ -105,5 +106,38 @@ int main() {
         if(variant==3) { guard.reset(); assert(!guard.observe(0x7f00,0x66,59,0xb75d,true)); }
         assert(!guard.active());
     }
-    std::cout<<"PASS exact rate, rational deadlines, integer credit across clock changes, instruction-boundary yield, command installer isolation\n";
+    edbhost::Pacer pacer;
+    constexpr std::int64_t qpc=10000003;
+    pacer.reset(qpc);
+    std::int64_t target=1;
+    for(unsigned i=0;i<108000;++i) target=pacer.next(target);
+    assert(target==1+1800*qpc);
+    const auto jitter=target+qpc/1000;
+    const auto next=pacer.next(jitter);
+    assert(next==target+qpc/60);
+    const auto stalled=next+2*qpc;
+    const auto restarted=pacer.next(stalled);
+    assert(restarted>=stalled+qpc/60 && restarted<=stalled+qpc/60+1);
+    const auto skipped=pacer.next(restarted,3);
+    assert(skipped>=restarted+qpc*3/60 && skipped<=restarted+qpc*3/60+1);
+    edbhost::AudioRing ring;
+    using Result=edbhost::AudioRing::Result;
+    ring.prime(1200,600);
+    for(unsigned i=1;i<=100000;++i) {
+        const auto play=(i*100)%1200;
+        const auto write=(play+100)%1200;
+        assert(ring.advance(play));
+        assert(ring.plan(play,write,100,100)==Result::write);
+        assert(ring.offset()==(600+(i-1)*100)%1200);
+        ring.commit(100);
+    }
+    ring.prime(1200,600);
+    assert(ring.advance(550));
+    assert(ring.plan(550,650,100,100)==Result::underrun);
+    ring.prime(1200,600);
+    assert(ring.advance(0));
+    assert(ring.plan(0,100,600,100)==Result::full);
+    assert(ring.plan(0,700,100,100)==Result::underrun);
+    assert(!ring.advance(700));
+    std::cout<<"PASS exact rate, rational deadlines, integer credit, installer isolation, 30-minute host pacing and 100000 audio ring wraps/frames\n";
 }

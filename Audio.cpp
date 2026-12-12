@@ -27,6 +27,8 @@ This file is part of VCC (Virtual Color Computer).
 #include <vcc/util/logger.h>
 #include "BuildConfig.h"
 #include "Cassette.h"
+#include "edbclock.h"
+#include "edbhosttiming.h"
 
 #if USE_DEBUG_AUDIOTAPE
 #include "IDisplayDebug.h"
@@ -61,6 +63,83 @@ static int CardCount=0;
 static unsigned int CurrentRate=0;
 static unsigned char AudioPause=0;
 static SndCardList *Cards=nullptr;
+static edbhost::AudioRing edbRing;
+static bool edbRingReady=false;
+static ULONGLONG edbLastPoll=0, edbLastProgress=0;
+static DWORD edbLastPlay=0;
+static bool EdbAudioProfile()
+{
+	return EmuState.OverclockFlag &&
+		EmuState.DoubleSpeedMultiplyer == edbclock::multiplier;
+}
+// Reset and prefill 100 ms of silence (six fields) before playback.
+// Called only on initialization, reset, resume or backend recovery.
+static bool PrimeEdbAudio(bool play)
+{
+	edbRingReady=false;
+	if (!lpdsbuffer1 || !BlockSize || !SndBuffLenth) return false;
+	lpdsbuffer1->Stop();
+	void *first=nullptr,*second=nullptr;
+	DWORD firstBytes=0,secondBytes=0;
+	auto result=lpdsbuffer1->Lock(0,SndBuffLenth,&first,&firstBytes,
+		&second,&secondBytes,DSBLOCK_ENTIREBUFFER);
+	if (result==DSERR_BUFFERLOST && SUCCEEDED(lpdsbuffer1->Restore()))
+		result=lpdsbuffer1->Lock(0,SndBuffLenth,&first,&firstBytes,
+			&second,&secondBytes,DSBLOCK_ENTIREBUFFER);
+	if (FAILED(result)) return false;
+	if (first) memset(first,0,firstBytes);
+	if (second) memset(second,0,secondBytes);
+	if (FAILED(lpdsbuffer1->Unlock(first,firstBytes,second,secondBytes))) return false;
+	if (FAILED(lpdsbuffer1->SetCurrentPosition(0))) return false;
+	BuffOffset=BlockSize*(AUDIOBUFFERS/2);
+	edbRing.prime(SndBuffLenth,BuffOffset);
+	edbLastPoll=edbLastProgress=GetTickCount64();
+	edbLastPlay=0;
+	if (play && FAILED(lpdsbuffer1->Play(0,0,DSBPLAY_LOOPING))) return false;
+	edbRingReady=true;
+	return true;
+}
+static void FlushEdbAudio(const unsigned char* bytes, unsigned length)
+{
+	if (!EmuState.Throttle) { edbRingReady=false; return; }
+	if (!edbRingReady && !PrimeEdbAudio(true)) return;
+	DWORD play=0,write=0;
+	const auto now=GetTickCount64();
+	// A poll gap of a whole ring makes the modulo cursor ambiguous.
+	// A stopped consumer must also never replay indefinitely.
+	if (FAILED(lpdsbuffer1->GetCurrentPosition(&play,&write)) ||
+		now-edbLastPoll>=AUDIOBUFFERS*1000/TARGETFRAMERATE ||
+		!edbRing.advance(play))
+	{
+		PrimeEdbAudio(true);
+		return;
+	}
+	edbLastPoll=now;
+	if (play!=edbLastPlay) { edbLastProgress=now; edbLastPlay=play; }
+	if (now-edbLastProgress>=1000)
+	{
+		PrimeEdbAudio(true);
+		return;
+	}
+	const auto plan=edbRing.plan(play,write,length,BlockSize);
+	if (plan==edbhost::AudioRing::Result::underrun) { PrimeEdbAudio(true); return; }
+	if (plan==edbhost::AudioRing::Result::full) return; // never overwrite queued PCM
+	void *first=nullptr,*second=nullptr;
+	DWORD firstBytes=0,secondBytes=0;
+	if (FAILED(lpdsbuffer1->Lock(edbRing.offset(),length,&first,&firstBytes,
+		&second,&secondBytes,0))) { edbRingReady=false; return; }
+	if (firstBytes+secondBytes!=length)
+	{
+		lpdsbuffer1->Unlock(first,firstBytes,second,secondBytes);
+		edbRingReady=false; return;
+	}
+	if (first) memcpy(first,bytes,firstBytes);
+	if (second) memcpy(second,bytes+firstBytes,secondBytes);
+	if (FAILED(lpdsbuffer1->Unlock(first,firstBytes,second,secondBytes)))
+		{ edbRingReady=false; return; }
+	edbRing.commit(length);
+	BuffOffset=edbRing.offset();
+}
 BOOL CALLBACK DSEnumCallback(LPGUID,LPCSTR,LPCSTR,LPVOID);
 
 
@@ -85,13 +164,13 @@ int SoundInit (HWND main_window_handle,const _GUID * Guid,unsigned int Rate)
 	Rate=(Rate & 3);
 	if (Rate != 0)	//Force 44100 or Mute
 		Rate = 3;
-	CurrentRate=Rate;
-	if (InitPassed)
+	if (InitPassed || lpds || lpdsbuffer1)
 	{
-		PauseAudio(true);
-		ResetAudio();
+		if (InitPassed) PauseAudio(true);
 		SoundDeInit();
 	}
+	edbRingReady=false;
+	CurrentRate=Rate;
 	SndLenth1= 0;
 	SndLenth2= 0;
 	BuffOffset=0;
@@ -138,7 +217,8 @@ int SoundInit (HWND main_window_handle,const _GUID * Guid,unsigned int Rate)
 		AudioBaseAddress = SndPointer1;
 		memset(gAudioBufferHistory, 0, sizeof(gAudioBufferHistory));
 #endif
-		memset (SndPointer1,0,SndBuffLenth);
+		if (SndPointer1) memset(SndPointer1,0,SndLenth1);
+		if (SndPointer2) memset(SndPointer2,0,SndLenth2);
 		hr=lpdsbuffer1->Unlock(SndPointer1,SndLenth1,SndPointer2,SndLenth2); 
 		if (hr!=DS_OK)
 			return 1;
@@ -150,6 +230,11 @@ int SoundInit (HWND main_window_handle,const _GUID * Guid,unsigned int Rate)
 			return 1;
 		InitPassed=1;
 		AudioPause=0;
+		if (EdbAudioProfile() && !PrimeEdbAudio(true))
+		{
+			SoundDeInit();
+			return 1;
+		}
 	}
 	SetAudioRate(AUDIO_RATE);
 	return 0;
@@ -159,8 +244,15 @@ void FlushAudioBuffer(unsigned int *Abuffer,unsigned int Lenth)
 {
 	const unsigned char *Abuffer2=(unsigned char *)Abuffer;
 
-	if (!InitPassed || AudioPause || !Abuffer)
+	if (!InitPassed || AudioPause || !Abuffer || !Lenth || Lenth>SndBuffLenth ||
+		(Lenth & 3)) return;
+	if (EdbAudioProfile())
+	{
+		UpdateSoundBar(Abuffer,Lenth);
+		FlushEdbAudio(Abuffer2,Lenth);
 		return;
+	}
+	edbRingReady=false;
 
 	auto freeBlocks = GetFreeBlockCount();
 	if (freeBlocks<=0) // should only happen when frame skipping or unthrottled
@@ -187,6 +279,7 @@ void FlushAudioBuffer(unsigned int *Abuffer,unsigned int Lenth)
 	if (SndPointer2 != nullptr)                        // copy last section if wrapped
 		memcpy(SndPointer2, Abuffer2 + SndLenth1, SndLenth2);
 	hr=lpdsbuffer1->Unlock(SndPointer1,SndLenth1,SndPointer2,SndLenth2);// unlock the buffer
+	if (FAILED(hr)) return;
 	BuffOffset=(BuffOffset + Lenth)% SndBuffLenth;  //Where to write next
 
 #if USE_DEBUG_AUDIOTAPE
@@ -224,6 +317,7 @@ int GetFreeBlockCount() //return 0 on full buffer
 	if ((!InitPassed) | AudioPause)
 		return AUDIOBUFFERS;
 	RetVal=lpdsbuffer1->GetCurrentPosition(&PlayCursor,&WriteCursor);
+	if (FAILED(RetVal) || !BlockSize) return 0;
 	if (BuffOffset <=PlayCursor)
 		MaxSize= PlayCursor - BuffOffset;
 	else
@@ -274,21 +368,16 @@ BOOL CALLBACK DSEnumCallback(LPGUID lpGuid,LPCSTR lpcstrDescription,LPCSTR /*lpc
 
 int SoundDeInit()
 {
-	if (InitPassed)
+	InitPassed=0;
+	edbRingReady=false;
+	CurrentRate=0;
+	if (lpdsbuffer1)
 	{
-		InitPassed=0;
-		if (lpdsbuffer1 != nullptr)
-		{
-			hr = lpdsbuffer1->Release();
-			lpdsbuffer1 = nullptr;
-		}
-
-		if (lpds != nullptr)
-		{
-			hr = lpds->Release();
-			lpds = nullptr;
-		}
+		lpdsbuffer1->Stop();
+		lpdsbuffer1->Release();
+		lpdsbuffer1=nullptr;
 	}
+	if (lpds) { lpds->Release(); lpds=nullptr; }
 	return 0;
 }
 
@@ -317,10 +406,14 @@ unsigned int GetSoundStatus()
 void ResetAudio ()
 {
 	SetAudioRate(GetTapeRate());
-	if (InitPassed)
-		lpdsbuffer1->SetCurrentPosition(0);
+	edbRingReady=false;
 	BuffOffset=0;
 	AuxBufferPointer=0;
+	if (InitPassed)
+	{
+		if (EdbAudioProfile()) PrimeEdbAudio(!AudioPause);
+		else lpdsbuffer1->SetCurrentPosition(0);
+	}
 	return;
 }
 
@@ -331,6 +424,8 @@ unsigned char PauseAudio(unsigned char Pause)
 	{
 		if (AudioPause==1)
 			hr=lpdsbuffer1->Stop();
+		else if (EdbAudioProfile())
+			PrimeEdbAudio(true);
 		else
 			hr=lpdsbuffer1->Play(0,0,DSBPLAY_LOOPING);
 	}

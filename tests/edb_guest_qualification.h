@@ -319,7 +319,35 @@ static int RunEdbQualification(const char* report)
 		EdbQualification={}; frames(1);
 		check(EdbQualification.cycles>=14910 && EdbQualification.cycles<=14920,
 			"stock-speed cycle budget in EDB profile");
+		// Host-paced execution uses the actual QPC wait loop, independent of
+		// sound hardware. Report the measurement even on a loaded CI host.
+		CalibrateThrottle();
+		LARGE_INTEGER freq{},start{},end{};
+		QueryPerformanceFrequency(&freq);
+		QueryPerformanceCounter(&start);
+		EdbQualification={};
+		for(unsigned field=0;field<120;++field) {
+			StartRender(); frames(1); EndRender(1); FrameWait();
+		}
+		QueryPerformanceCounter(&end);
+		timeEndPeriod(1);
+		const double seconds=static_cast<double>(end.QuadPart-start.QuadPart)/freq.QuadPart;
+		fprintf(out,"MEASURE host pacing cpu=%u fields=120 seconds=%.6f\n",cpu,seconds);
+		check(seconds>=1.99,"host pacing does not run ahead of guest time");
+		check(EdbQualification.ticks==2*edbclock::tick_hz &&
+			EdbQualification.audioSamples==88200,"host-paced guest time and sample count");
+		// Soft reset preserves expanded RAM and mounted disk identity.
+		const auto physicalBefore=GetMem(700*8192+0x1000);
+		PakCpuMemoryWrite(0xed,0x7f02);
+		unsigned char mountedBefore=0;
+		PakCpuMemoryRead(0x7f01,&mountedBefore);
+		PakCpuMemoryWrite(0,0x7f02);
 		SoftReset();
+		check(CPUGetState().PC==MemRead16(0xfffe),"soft reset fetches restored ROM reset vector");
+		check(GetMem(700*8192+0x1000)==physicalBefore,"soft reset preserves expanded physical RAM");
+		unsigned char mountedAfter=0;
+		PakCpuMemoryRead(0x7f01,&mountedAfter);
+		check(mountedAfter==mountedBefore,"soft reset preserves mounted playlist media");
 		check(!CPUGetState().IsNative6309,"reset clears native CPU mode");
 		check(!PakCpuMemoryRead(0x7f05,&signature),"reset clears extended AutoSequence activation");
 	}
