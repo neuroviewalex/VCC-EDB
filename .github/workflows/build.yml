@@ -36,6 +36,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: microsoft/setup-msbuild@v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: ${{ matrix.platform }}
       - name: Synchronize version metadata
         shell: pwsh
         run: |
@@ -48,25 +52,23 @@ jobs:
         run: |
           $platform = '${{ matrix.platform }}'
           Remove-Item Env:_CL_ -ErrorAction SilentlyContinue
-          if ($platform -eq 'x64') { $env:_CL_ = '/DVCC_EDB_QUALIFICATION' }
+          $env:_CL_ = '/DVCC_EDB_QUALIFICATION'
           msbuild Vcc.sln /m /p:Configuration=Release /p:Platform=$platform /bl:build-normal.binlog
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if ($platform -eq 'x64') {
-            Copy-Item __bin/x64/Release/vcc.exe "$env:RUNNER_TEMP/vcc-qualification.exe"
-          }
+          Copy-Item '__bin/${{ matrix.output }}/Release/vcc.exe' "$env:RUNNER_TEMP/vcc-qualification.exe"
           Remove-Item Env:_CL_ -ErrorAction SilentlyContinue
           msbuild Vcc.sln /t:Clean /p:Configuration=Release /p:Platform=$platform
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:_CL_ = '/DUSE_LOGGING'
           msbuild Vcc.sln /m /p:Configuration=Release /p:Platform=$platform /bl:build-logging.binlog
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Native FD502 and MPI AutoSequence regression (x64)
-        if: matrix.platform == 'x64'
+      - name: Native FD502 and MPI AutoSequence regression
         shell: pwsh
         run: |
-          python tests/fd502_autosequence_test.py __bin/x64/Release/fd502.dll
+          $root = '__bin/${{ matrix.output }}/Release'
+          python tests/fd502_autosequence_test.py "$root/fd502.dll"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tests/fd502_autosequence_test.py __bin/x64/Release/fd502.dll __bin/x64/Release/mpi.dll
+          python tests/fd502_autosequence_test.py "$root/fd502.dll" "$root/mpi.dll"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify executable and DLL architectures
         shell: python
@@ -94,10 +96,9 @@ jobs:
           Compress-Archive -Path "$root/*" -DestinationPath $zip -Force
           Get-FileHash -LiteralPath $zip -Algorithm SHA256
       - name: Native emulator guest and released EDB boot qualification
-        if: matrix.platform == 'x64'
         shell: pwsh
         run: |
-          $root = '__bin/x64/Release'
+          $root = '__bin/${{ matrix.output }}/Release'
           Copy-Item "$env:RUNNER_TEMP/vcc-qualification.exe" "$root/vcc-qualification.exe"
           try {
             python tests/run_edb_guest_qualification.py "$root/vcc-qualification.exe" guest-evidence
@@ -106,9 +107,9 @@ jobs:
             Remove-Item "$root/vcc-qualification.exe" -ErrorAction SilentlyContinue
           }
       - uses: actions/upload-artifact@v4
-        if: always() && matrix.platform == 'x64'
+        if: always()
         with:
-          name: edb-guest-qualification
+          name: edb-guest-qualification-${{ matrix.suffix }}
           path: guest-evidence/*.txt
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4

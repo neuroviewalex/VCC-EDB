@@ -5,9 +5,16 @@ import ctypes as C
 import pathlib
 import sys
 import tempfile
+import struct
 
 fd502_path = pathlib.Path(sys.argv[1]).resolve()
 via_mpi = len(sys.argv) > 2
+# Never mistake a skipped or wrong-bitness DLL load for qualification.
+header = fd502_path.read_bytes()
+pe = struct.unpack_from("<I",header,0x3c)[0]
+machine = struct.unpack_from("<H",header,pe+4)[0]
+assert machine == (0x8664 if C.sizeof(C.c_void_p)==8 else 0x14c)
+print("Native DLL qualification:", C.sizeof(C.c_void_p)*8, "bit", flush=True)
 dll = C.CDLL(str(pathlib.Path(sys.argv[2]).resolve() if via_mpi else fd502_path))
 B, W, Z, P = C.c_ubyte, C.c_ushort, C.c_size_t, C.c_void_p
 IRQ = C.CFUNCTYPE(None, Z, C.c_int, C.c_int)
