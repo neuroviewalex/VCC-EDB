@@ -41,6 +41,7 @@
 
 #include "defines.h"
 #include "keyboard.h"
+#include "edbclock.h"
 #include "mc6821.h"
 #include "tcc1014registers.h"
 #include "Vcc.h"
@@ -77,7 +78,13 @@ constexpr auto KBTABLE_ENTRY_COUNT = 100u;
 std::queue<unsigned char> PasteInputQueue;
 LARGE_INTEGER Frequency;
 LARGE_INTEGER LastAdvance;
-double PasteDelay = 0.008;		// This is the interkey delay in seconds - it sets the time between KEYDOWN and KEYUP
+double PasteDelay = 0.008;		// Legacy ordinary-profile host delay
+// EDB uses guest fields, not QPC, for deterministic keyboard delivery.
+// Hold each state for two complete fields so even frame-oriented guest
+// keyboard scanners see both press and release. No changes to physical keys.
+static bool guestTimedPaste=false;
+static unsigned pasteLines=0;
+constexpr unsigned EdbPasteStateLines=2*edbclock::field_lines;
 
 int CurrentThrottle = 0;
 bool IsShift = false;
@@ -117,7 +124,7 @@ vccKeyboardGetScan(unsigned char Col)
 
 	ret_val = 0;
 
-	GetNextScanInPasteQueue();
+	if (!guestTimedPaste) GetNextScanInPasteQueue();
 
 	temp = ~Col; //Get colums
 	mask = 1;
@@ -528,6 +535,16 @@ void SetPaste(bool tmp) {
 
 void PasteIntoQueue(const std::string& txt)
 {
+	if (txt.empty()) return;
+	// Append to an active queue without resetting a held key or throttle.
+	if (pasting)
+	{
+		for (const auto& c : txt) PasteInputQueue.push(c);
+		return;
+	}
+	guestTimedPaste=EmuState.OverclockFlag &&
+		EmuState.DoubleSpeedMultiplyer==edbclock::multiplier;
+	pasteLines=0;
 	vccKeyboardBuildRuntimeTable((keyboardlayout_e)1);
 
 	for (const auto& c : txt)
@@ -538,7 +555,8 @@ void PasteIntoQueue(const std::string& txt)
 	QueryPerformanceCounter(&LastAdvance);
 	CurrentPasteState = PasteState::KeyDown;
 	CurrentThrottle = SetSpeedThrottle(QUERY);
-	SetSpeedThrottle(0);
+	// Do not change EDB pacing/audio mode during clipboard input.
+	if (!guestTimedPaste) SetSpeedThrottle(0);
 	SetPaste(true);
 }
 
@@ -550,23 +568,24 @@ bool GetNextScanInPasteQueue()
 		return false;
 	}
 
-	// Get the Current Tick
-	LARGE_INTEGER now;
-	QueryPerformanceCounter(&now);
-
-	// Time to advance state?
-	float elapsed = (now.QuadPart - LastAdvance.QuadPart) / (float)Frequency.QuadPart;
-	if (elapsed < PasteDelay)
+	if (!guestTimedPaste)
 	{
-		return false;
+		LARGE_INTEGER now;
+		QueryPerformanceCounter(&now);
+		const double elapsed = static_cast<double>(now.QuadPart-LastAdvance.QuadPart)/Frequency.QuadPart;
+		if (elapsed < PasteDelay) return false;
+		LastAdvance=now;
 	}
-
-	LastAdvance = now;
 
 	switch (CurrentPasteState)
 	{
 	case PasteState::KeyDown:
 	{
+		if (PasteInputQueue.empty())
+		{
+			CurrentPasteState=CheckDone;
+			break;
+		}
 		// Peek at next character.
 		unsigned char next = PasteInputQueue.front();
 		// Shift Key?
@@ -574,6 +593,7 @@ bool GetNextScanInPasteQueue()
 		{
 			// Lower Shift key and get the next.
 			PasteInputQueue.pop();
+			if (PasteInputQueue.empty()) { CurrentPasteState=CheckDone; break; }
 			vccKeyboardHandleKey(0x36, kEventKeyDown);
 			next = PasteInputQueue.front();
 			ShiftPaste = true;
@@ -583,6 +603,7 @@ bool GetNextScanInPasteQueue()
 		{
 			// Lower Control key and get the next.
 			PasteInputQueue.pop();
+			if (PasteInputQueue.empty()) { CurrentPasteState=CheckDone; break; }
 			vccKeyboardHandleKey(0x1D, kEventKeyDown);
 			next = PasteInputQueue.front();
 			CtrlPaste = true;
@@ -612,7 +633,9 @@ bool GetNextScanInPasteQueue()
 		{
 			SetPaste(false);
 			vccKeyboardBuildRuntimeTable((keyboardlayout_e)GetKeyboardLayout());
-			SetSpeedThrottle(CurrentThrottle);
+			if (!guestTimedPaste) SetSpeedThrottle(CurrentThrottle);
+			guestTimedPaste=false;
+			pasteLines=0;
 			CurrentPasteState = PasteState::Idle;
 		}
 		else
@@ -623,4 +646,13 @@ bool GetNextScanInPasteQueue()
 	}
 	}
 	return true;
+}
+
+// Called once per emulated scanline; unaffected by host stalls or turbo.
+void AdvanceGuestPasteLine()
+{
+	if (!guestTimedPaste || !pasting) return;
+	if (++pasteLines < EdbPasteStateLines) return;
+	pasteLines=0;
+	GetNextScanInPasteQueue();
 }

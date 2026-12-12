@@ -44,9 +44,8 @@ static int RunEdbQualification(const char* report)
 
 	// The real EDB release boot path is separate from destructive RAM probes.
 	if (Setting().read("Qualification","Boot",0)) {
-		// The paste engine advances on QPC wall time, not guest frames.
-		// Run the real input path with a lower bound of one 60 Hz field
-		// of elapsed host time, even on a fast CI machine.
+		// Exercise the actual guest-timed clipboard path with paced fields.
+		// Input state durations are independent of host wall-clock jitter.
 		auto pacedFrames = [&](unsigned n) {
 			for (unsigned i=0;i<n;++i) {
 				StartRender();
@@ -58,9 +57,20 @@ static int RunEdbQualification(const char* report)
 		auto command = [&](const char* text, unsigned settle) {
 			if (!check(!GetPaste(),"previous keyboard input complete")) return false;
 			fprintf(out,"COMMAND %s",text); fflush(out);
+			const auto throttle=SetSpeedThrottle(QUERY);
 			QueueText(text);
-			for (unsigned i=0;i<600 && GetPaste();++i) pacedFrames(1);
+			unsigned inputFields=0;
+			for (;inputFields<600 && GetPaste();++inputFields)
+			{
+				// Alternate fast and paced fields. Inject one host stall
+				// while a key is held; guest timing must not lose the key.
+				if (inputFields==3) Sleep(35);
+				if (inputFields%2) pacedFrames(1);
+				else frames(1);
+			}
+			fprintf(out,"MEASURE input fields=%u throttle=%u\n",inputFields,SetSpeedThrottle(QUERY));
 			const bool delivered=check(!GetPaste(),"guest keyboard queue drained");
+			check(SetSpeedThrottle(QUERY)==throttle,"EDB paste preserves host throttle");
 			pacedFrames(settle);
 			return delivered;
 		};
@@ -146,6 +156,19 @@ static int RunEdbQualification(const char* report)
 			check(MemRead8(0x632a)==0 && MemRead8(0x632b)==0 &&
 				MemRead8(0x5d3b)==3 && MemRead8(0x5d99)==3 && MemRead8(0x78ff)==3,
 				"repeat CD 0 restores D3 cache");
+			// Several more round trips; never resend a failed command.
+			for(unsigned round=0;round<4;++round) {
+				command("CD BENCH\n",240); observe("endurance-cd-bench");
+				check(currentEntry()==benchIndex &&
+					MemRead8(0x632a)==0xa5 && MemRead8(0x632b)==0x5a &&
+					MemRead8(0x5d3b)==0 && MemRead8(0x5d99)==0 && MemRead8(0x78ff)==0,
+					"repeated named selection and cache relocation");
+				command("CD 0\n",240); observe("endurance-cd-0");
+				check(currentEntry()==benchIndex &&
+					MemRead8(0x632a)==0 && MemRead8(0x632b)==0 &&
+					MemRead8(0x5d3b)==3 && MemRead8(0x5d99)==3 && MemRead8(0x78ff)==3,
+					"repeated CD 0 cache restoration");
+			}
 			fprintf(out,"OBSERVE boot CPU native=%u PC=%04x\n",
 				CPUGetState().IsNative6309, CPUGetState().PC);
 		}

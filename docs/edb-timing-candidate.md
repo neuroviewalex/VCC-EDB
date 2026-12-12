@@ -1,6 +1,6 @@
 # VCC-EDB timing harmonization — development qualification
 
-**Candidate only.** Original main baseline: 09bd55f98c92c81a55174edefaa96378cd4980c8. Most recent fully green qualification: b8e14d7d6d934863a2e27fb6a0c9d7ed19d82e68, [Windows workflow 48915912446](https://github.com/neuroviewalex/VCC-EDB/actions/runs/48915912446). The subsequent workflow-only change expands identical guest and DLL qualification to x86; its results are pending.
+**Candidate only.** Original main baseline: 09bd55f98c92c81a55174edefaa96378cd4980c8. Most recent fully green qualification: b8e14d7d6d934863a2e27fb6a0c9d7ed19d82e68, [Windows workflow 48915912446](https://github.com/neuroviewalex/VCC-EDB/actions/runs/48915912446). Dual-architecture run 48919051805 passed the complete x86 suite (121 PASS assertions) and the x64 CPU/MMU/timing/DLL tests, but its x64 8 MiB fixture failed the second CD 0. The trace showed the command queue drained while drive/cache ownership remained unchanged at the BASIC prompt. EDB clipboard input now advances on guest scanlines, holding each state for two fields and preserving host throttle; ordinary keyboard and ordinary-profile paste remain unchanged. Expanded tests alternate paced/unpaced fields, inject a host stall and require six CD BENCH/CD 0 round trips without retrying failures. Fresh results pending.
 
 ## Current architecture
 
@@ -24,7 +24,7 @@ Both CPU cores isolate implicit stack traffic from cartridge observers. AutoSequ
 | T10 reset | Restored reset vector, native-mode and negotiation reset, expanded RAM and mounted sector preservation |
 | T11 released EDB | SHA-256-pinned v15-20261210 BOOT, TOOLS and BENCH copies tested in actual x64 Windows emulator at 512 KiB and 8 MiB |
 
-Portable timing tests and both Windows binary builds passed; the x64 guest log contains 121 PASS assertions. Native x86 runtime qualification is added by the current workflow change. The qualification executable is separate from packaged binaries and requires an isolated INI; release disk fixtures are disposable copies.
+Portable timing tests and both Windows binary builds passed; the x64 guest log contains 121 PASS assertions. Native x86 runtime qualification passed in run 48919051805; the intermittent x64 command failure requires a new dual-architecture run. The qualification executable is separate from packaged binaries and requires an isolated INI; release disk fixtures are disposable copies.
 
 ## Outstanding
 

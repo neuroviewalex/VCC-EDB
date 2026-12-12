@@ -434,6 +434,7 @@ DisplayDetails GetDisplayDetails(const int clientWidth, const int clientHeight)
 
 _inline void HLINE()
 {
+	AdvanceGuestPasteLine();
 #ifdef VCC_EDB_QUALIFICATION
 	++EdbQualification.lines;
 #endif
