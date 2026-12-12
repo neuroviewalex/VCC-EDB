@@ -44,6 +44,7 @@
 #include "resource.h"
 #include "wd1793.h"
 #include "diskidentity.h"
+#include "playlistimport.h"
 #include "distortc.h"
 #include "fd502.h"
 #include <vcc/util/limits.h>
@@ -1179,138 +1180,35 @@ static bool SelectAutoSequenceDirectory(HWND hDlg, std::filesystem::path& folder
 	return !folder.empty();
 }
 
-static std::filesystem::path NormalizeAutoSequencePath(const std::filesystem::path& path)
-{
-	auto normalized = std::filesystem::absolute(path).lexically_normal();
-	normalized.make_preferred();
-	return normalized;
-}
-
-static bool SameAutoSequencePath(const std::filesystem::path& a, const std::filesystem::path& b)
-{
-	return CompareStringW(LOCALE_INVARIANT, NORM_IGNORECASE,
-		a.c_str(), -1, b.c_str(), -1) == CSTR_EQUAL;
-}
-
 static void ImportAutoSequenceDirectory(HWND hDlg, AutoSequenceDialogState& state)
 {
-	namespace fs = std::filesystem;
-	if (state.playlist.size() >= 255)
-	{
-		MessageBox(hDlg, "The Drive 3 AutoSequence playlist is limited to 255 entries.",
-			"AutoSequence", MB_OK | MB_ICONINFORMATION);
-		return;
-	}
-	try
-	{
-		fs::path folder;
-		if (!SelectAutoSequenceDirectory(hDlg, folder)) return;
-		folder = NormalizeAutoSequencePath(folder);
-		const bool recursive = SendDlgItemMessage(hDlg, IDC_AS_RECURSIVE, BM_GETCHECK, 0, 0) == BST_CHECKED;
-		std::vector<fs::path> disks;
-		size_t skipped_paths = 0;
-		// Do not follow junctions or directory symlinks, including loops.
-		// Enumeration errors abort the import without altering the draft playlist.
-		const auto consider = [&](const fs::directory_entry& entry)
-		{
-			if (_wcsicmp(entry.path().extension().c_str(), L".dsk") == 0 && entry.is_regular_file())
-				disks.push_back(NormalizeAutoSequencePath(entry.path()));
-		};
-		if (recursive)
-		{
-			for (fs::recursive_directory_iterator it(folder), end; it != end; ++it)
-			{
-				const DWORD attrs = GetFileAttributesW(it->path().c_str());
-				if (attrs == INVALID_FILE_ATTRIBUTES)
-					throw fs::filesystem_error("Cannot inspect directory entry", it->path(),
-						std::error_code(static_cast<int>(GetLastError()), std::system_category()));
-				if ((attrs & FILE_ATTRIBUTE_DIRECTORY) && (attrs & FILE_ATTRIBUTE_REPARSE_POINT))
-					it.disable_recursion_pending();
-				consider(*it);
-			}
-		}
-		else
-		{
-			for (const auto& entry : fs::directory_iterator(folder)) consider(entry);
-		}
-		// Sort the imported batch by full path, case-insensitively, with a stable
-		// ordinal tie-breaker. Never reorder existing playlist entries.
-		std::sort(disks.begin(), disks.end(), [](const fs::path& a, const fs::path& b)
-		{
-			const int comparison = CompareStringW(LOCALE_INVARIANT, NORM_IGNORECASE,
-				a.c_str(), -1, b.c_str(), -1);
-			return comparison == CSTR_LESS_THAN ||
-				((comparison == CSTR_EQUAL || comparison == 0) && a.native() < b.native());
-		});
-
-		std::vector<fs::path> known;
-		known.reserve(255);
-		for (const auto& path : state.playlist)
-		{
-			if (path.empty()) continue;
-			// Existing entries are retained even if a path can no longer be normalized.
-			try { known.push_back(NormalizeAutoSequencePath(fs::path(path))); }
-			catch (const fs::filesystem_error&) {}
-		}
-		std::vector<std::string> additions;
-		additions.reserve(255 - state.playlist.size());
-		size_t duplicates = 0, over_limit = 0;
-		for (const auto& disk : disks)
-		{
-			if (std::any_of(known.begin(), known.end(), [&](const fs::path& p)
-				{ return SameAutoSequencePath(p, disk) || fdidentity::sameFile(p.string(),disk.string()); }))
-			{
-				++duplicates;
-				continue;
-			}
-			std::string path;
-			try
-			{
-				// FD-502 uses CreateFileA and fixed MAX_PATH buffers. Reject a path
-				// that cannot round-trip through the existing narrow representation.
-				path = disk.string();
-				if (path.size() >= MAX_PATH || fs::path(path).native() != disk.native())
-				{
-					++skipped_paths;
-					continue;
-				}
-			}
-			catch (const fs::filesystem_error&)
-			{
-				++skipped_paths;
-				continue;
-			}
-			if (state.playlist.size() + additions.size() >= 255)
-			{
-				++over_limit;
-				continue;
-			}
-			VCC::Util::FixDirSlashes(path);
-			known.push_back(disk);
-			additions.push_back(std::move(path));
-		}
-
-		const size_t first = state.playlist.size();
-		// Commit the completed batch to the dialog only after scanning succeeds.
-		state.playlist.insert(state.playlist.end(), additions.begin(), additions.end());
-		if (!additions.empty())
-		{
-			RefreshAutoSequenceList(hDlg, state);
-			SendDlgItemMessage(hDlg, IDC_AS_PLAYLIST, LB_SETCURSEL, static_cast<WPARAM>(first), 0);
-		}
-		const std::string summary = "DSK files found: " + std::to_string(disks.size()) +
-			"\nAdded: " + std::to_string(additions.size()) +
-			"\nDuplicate paths skipped: " + std::to_string(duplicates) +
-			"\nExcluded by 255-entry limit: " + std::to_string(over_limit) +
-			"\nUnsupported or too-long paths: " + std::to_string(skipped_paths) +
-			"\n\nClick Save to apply the playlist.";
-		MessageBox(hDlg, summary.c_str(), "AutoSequence Directory Import", MB_OK | MB_ICONINFORMATION);
-	}
-	catch (const std::exception&)
-	{
-		MessageBox(hDlg, "The directory could not be fully scanned. Check access permissions and try again.",
-			"AutoSequence Directory Import", MB_OK | MB_ICONWARNING);
-	}
+    if (state.playlist.size() >= 255) {
+        MessageBox(hDlg,"The Drive 3 AutoSequence playlist is limited to 255 entries.",
+            "AutoSequence",MB_OK|MB_ICONINFORMATION);
+        return;
+    }
+    try {
+        std::filesystem::path folder;
+        if (!SelectAutoSequenceDirectory(hDlg,folder)) return;
+        const bool recursive=SendDlgItemMessage(hDlg,IDC_AS_RECURSIVE,BM_GETCHECK,0,0)==BST_CHECKED;
+        const auto result=fdimport::scan(folder,recursive,state.playlist);
+        const size_t first=state.playlist.size();
+        state.playlist.insert(state.playlist.end(),result.additions.begin(),result.additions.end());
+        if (!result.additions.empty()) {
+            RefreshAutoSequenceList(hDlg,state);
+            SendDlgItemMessage(hDlg,IDC_AS_PLAYLIST,LB_SETCURSEL,static_cast<WPARAM>(first),0);
+        }
+        const std::string summary="DSK files found: "+std::to_string(result.found)+
+            "\nAdded: "+std::to_string(result.additions.size())+
+            "\nDuplicate paths skipped: "+std::to_string(result.duplicates)+
+            "\nExcluded by 255-entry limit: "+std::to_string(result.overLimit)+
+            "\nUnsupported or too-long paths: "+std::to_string(result.unsupported)+
+            "\n\nClick Save to apply the playlist.";
+        MessageBox(hDlg,summary.c_str(),"AutoSequence Directory Import",MB_OK|MB_ICONINFORMATION);
+    } catch (const std::exception&) {
+        MessageBox(hDlg,"The directory could not be fully scanned. Check access permissions and try again.",
+            "AutoSequence Directory Import",MB_OK|MB_ICONWARNING);
+    }
 }
 
 static INT_PTR CALLBACK AutoSequenceDialogProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam)
