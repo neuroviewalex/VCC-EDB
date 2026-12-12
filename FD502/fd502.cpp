@@ -43,6 +43,7 @@
 #endif
 #include "resource.h"
 #include "wd1793.h"
+#include "diskidentity.h"
 #include "distortc.h"
 #include "fd502.h"
 #include <vcc/util/limits.h>
@@ -165,6 +166,7 @@ static void SaveAutoSequenceConfigLocked();
 static void RegisterAutoSequenceWatch();
 static void ProcessPendingAutoSequence();
 static bool StageDrive3Image(const std::string& path);
+static bool InitializePlaylistMedia(bool allowReplacement);
 
 //----------------------------------------------------------------------------
 extern "C"
@@ -578,6 +580,16 @@ VCC::Util::settings& Setting()
 
 void Unload_Disk(unsigned char disk) {
 	unmount_disk_image(disk);
+	if (disk==3) {
+		std::lock_guard<std::mutex> lock(gAutoSequenceMutex);
+		++gAutoSequenceEpoch;
+		gAutoSequenceRequests.clear();
+		gAutoSequenceInFlight=false;
+		gAutoSequenceCurrentEntry=-1;
+		gAutoSequenceStatus=0;
+		++gAutoSequenceGeneration;
+		Setting().write(AUTO_SEQUENCE_SECTION,"CurrentEntry",0);
+	}
 	SendMessage(gVccWnd,WM_VCC_UPD_MENU,(WPARAM) 0,(LPARAM) 0);
 	SaveConfig();
 }
@@ -611,6 +623,16 @@ void Load_Disk(unsigned char disk)
 			if (mount_disk_image(gSelectedDiskFile,disk)==0) {
 				MessageBox(g_hConfDlg,"Can't open file","Error",0);
 			} else {
+				if (disk==3) {
+					std::lock_guard<std::mutex> lock(gAutoSequenceMutex);
+					++gAutoSequenceEpoch;
+					gAutoSequenceRequests.clear();
+					gAutoSequenceInFlight=false;
+					gAutoSequenceCurrentEntry=MountedAutoSequenceEntryLocked();
+					gAutoSequenceStatus=0;
+					++gAutoSequenceGeneration;
+					Setting().write(AUTO_SEQUENCE_SECTION,"CurrentEntry",gAutoSequenceCurrentEntry+1);
+				}
 				dlg.getdir(FloppyPath);
 				SendMessage(gVccWnd,WM_VCC_UPD_MENU,(WPARAM) 0,(LPARAM) 0);
 				SaveConfig();
@@ -827,13 +849,21 @@ long CreateDiskHeader(const char *FileName,unsigned char Type,unsigned char Trac
 	return 0;
 }
 
+static bool MountedMatchesEntry(int entry)
+{
+	return entry>=0 && entry<static_cast<int>(gAutoSequencePlaylist.size()) &&
+		fdidentity::mountedMatches(gVirtualDrive[3].FileHandle,gVirtualDrive[3].ImageName,
+			gAutoSequencePlaylist[entry]);
+}
 static int MountedAutoSequenceEntryLocked()
 {
-	if (gVirtualDrive[3].FileHandle == nullptr ||
-		gVirtualDrive[3].FileHandle == INVALID_HANDLE_VALUE) return -1;
+	if (!fdidentity::valid(gVirtualDrive[3].FileHandle)) return -1;
+	if (MountedMatchesEntry(gAutoSequenceCurrentEntry)) return gAutoSequenceCurrentEntry;
 	for (size_t i=0; i<gAutoSequencePlaylist.size(); ++i)
-		if (_stricmp(gVirtualDrive[3].ImageName,gAutoSequencePlaylist[i].c_str()) == 0)
+		if (fdidentity::samePath(gVirtualDrive[3].ImageName,gAutoSequencePlaylist[i]))
 			return static_cast<int>(i);
+	for (size_t i=0; i<gAutoSequencePlaylist.size(); ++i)
+		if (MountedMatchesEntry(static_cast<int>(i))) return static_cast<int>(i);
 	return -1;
 }
 
@@ -865,26 +895,16 @@ static void LoadAutoSequenceConfig()
 		sprintf(key, "Entry%03d", i);
 		std::string disk_path = Setting().read(AUTO_SEQUENCE_SECTION, key, "");
 		if (!disk_path.empty())
-			gAutoSequencePlaylist.push_back(disk_path);
+			gAutoSequencePlaylist.push_back(fdidentity::normalize(disk_path));
 	}
 
 	int current = Setting().read(AUTO_SEQUENCE_SECTION, "CurrentEntry", 0) - 1;
 	gAutoSequenceCurrentEntry = (current >= 0 && current < static_cast<int>(gAutoSequencePlaylist.size()))
 		? current : -1;
 
-	// When the persisted Drive 3 image is part of the playlist, use that as
-	// the authoritative current entry. Otherwise retain the saved playlist index.
-	if (gVirtualDrive[3].ImageName[0])
-	{
-		for (size_t i = 0; i < gAutoSequencePlaylist.size(); ++i)
-		{
-			if (_stricmp(gVirtualDrive[3].ImageName, gAutoSequencePlaylist[i].c_str()) == 0)
-			{
-				gAutoSequenceCurrentEntry = static_cast<int>(i);
-				break;
-			}
-		}
-	}
+	// Retain saved preferred index until media initialization.
+	const int mounted=MountedAutoSequenceEntryLocked();
+	if (mounted>=0) gAutoSequenceCurrentEntry=mounted;
 }
 
 static void SaveAutoSequenceConfigLocked()
@@ -952,6 +972,37 @@ static void CommitStagedDrive3Image()
 
 	std::swap(gVirtualDrive[3], gVirtualDrive[AUTO_SEQUENCE_STAGING_DRIVE]);
 	unmount_disk_image(AUTO_SEQUENCE_STAGING_DRIVE); // closes former Drive 3 media
+}
+
+// Initialize an empty FD3 or an explicitly saved playlist.
+static bool InitializePlaylistMedia(bool allowReplacement)
+{
+	std::lock_guard<std::mutex> lock(gAutoSequenceMutex);
+	if (gAutoSequencePlaylist.empty()) return true;
+	const int mounted=MountedAutoSequenceEntryLocked();
+	if (mounted>=0) {
+		gAutoSequenceCurrentEntry=mounted;
+		Setting().write(AUTO_SEQUENCE_SECTION,"CurrentEntry",mounted+1);
+		return true;
+	}
+	if (!allowReplacement && fdidentity::valid(gVirtualDrive[3].FileHandle)) return false;
+	if (!FdcIsIdle()) return false;
+	const int preferred=gAutoSequenceCurrentEntry;
+	const int count=static_cast<int>(gAutoSequencePlaylist.size());
+	for(int i=0;i<count;++i) {
+		const int target=preferred>=0 && preferred<count ? (preferred+i)%count : i;
+		if (!StageDrive3Image(gAutoSequencePlaylist[target])) continue;
+		CommitStagedDrive3Image();
+		gAutoSequenceCurrentEntry=target;
+		gAutoSequenceStatus=0;
+		Setting().write(AUTO_SEQUENCE_SECTION,"CurrentEntry",target+1);
+		if (PersistDisks) Setting().write(MS_FD502,"Disk#3",gVirtualDrive[3].ImageName);
+		return true;
+	}
+	gAutoSequenceCurrentEntry=-1;
+	gAutoSequenceStatus=5;
+	Setting().write(AUTO_SEQUENCE_SECTION,"CurrentEntry",0);
+	return false;
 }
 
 static void ProcessPendingAutoSequence()
@@ -1031,9 +1082,8 @@ static void ProcessPendingAutoSequence()
 	}
 
 	// Stage potentially slow file I/O outside the sequencer lock.
-	const bool already_mounted =
-		gVirtualDrive[3].FileHandle != nullptr &&
-		_stricmp(gVirtualDrive[3].ImageName, target_path.c_str()) == 0;
+	const bool already_mounted = fdidentity::mountedMatches(
+		gVirtualDrive[3].FileHandle,gVirtualDrive[3].ImageName,target_path);
 	const bool staged = !already_mounted && StageDrive3Image(target_path);
 
 	{
@@ -1046,8 +1096,8 @@ static void ProcessPendingAutoSequence()
 			return;
 		}
 		if (!FdcIsIdle() || (already_mounted &&
-			(gVirtualDrive[3].FileHandle == nullptr ||
-			_stricmp(gVirtualDrive[3].ImageName, target_path.c_str()) != 0)))
+			!fdidentity::mountedMatches(gVirtualDrive[3].FileHandle,
+			gVirtualDrive[3].ImageName,target_path)))
 		{
 			if (staged) unmount_disk_image(AUTO_SEQUENCE_STAGING_DRIVE);
 			gAutoSequenceRequests.push_front(request);
@@ -1199,7 +1249,7 @@ static void ImportAutoSequenceDirectory(HWND hDlg, AutoSequenceDialogState& stat
 		for (const auto& disk : disks)
 		{
 			if (std::any_of(known.begin(), known.end(), [&](const fs::path& p)
-				{ return SameAutoSequencePath(p, disk); }))
+				{ return SameAutoSequencePath(p, disk) || fdidentity::sameFile(p.string(),disk.string()); }))
 			{
 				++duplicates;
 				continue;
@@ -1295,7 +1345,13 @@ static INT_PTR CALLBACK AutoSequenceDialogProc(HWND hDlg, UINT message, WPARAM w
 					dlg.getpath(path, MAX_PATH);
 					if (path[0])
 					{
-						state->playlist.emplace_back(path);
+						const auto normalized=fdidentity::normalize(path);
+						if (std::any_of(state->playlist.begin(),state->playlist.end(),
+							[&](const std::string& entry) { return fdidentity::sameFile(entry,normalized); })) {
+							MessageBox(hDlg,"This disk is already in the playlist.","AutoSequence",MB_OK|MB_ICONINFORMATION);
+							return TRUE;
+						}
+						state->playlist.emplace_back(normalized);
 						dlg.getdir(FloppyPath);
 						RefreshAutoSequenceList(hDlg, *state);
 						SendDlgItemMessage(hDlg, IDC_AS_PLAYLIST, LB_SETCURSEL,
@@ -1414,7 +1470,7 @@ static void OpenAutoSequenceDialog(HWND owner)
 		{
 			for (size_t i = 0; i < gAutoSequencePlaylist.size(); ++i)
 			{
-				if (_stricmp(state.current_path.c_str(), gAutoSequencePlaylist[i].c_str()) == 0)
+				if (fdidentity::sameFile(state.current_path,gAutoSequencePlaylist[i]))
 				{
 					gAutoSequenceCurrentEntry = static_cast<int>(i);
 					break;
@@ -1425,7 +1481,7 @@ static void OpenAutoSequenceDialog(HWND owner)
 		{
 			for (size_t i = 0; i < gAutoSequencePlaylist.size(); ++i)
 			{
-				if (_stricmp(gVirtualDrive[3].ImageName, gAutoSequencePlaylist[i].c_str()) == 0)
+				if (MountedMatchesEntry(static_cast<int>(i)))
 				{
 					gAutoSequenceCurrentEntry = static_cast<int>(i);
 					break;
@@ -1445,6 +1501,9 @@ static void OpenAutoSequenceDialog(HWND owner)
 			Setting().write(MS_PATHS, "FloppyPath", FloppyPath);
 	}
 
+	if (!InitializePlaylistMedia(true))
+		MessageBox(owner,"No playlist disk could be mounted on Drive 3. Check paths and eject conflicts, or stop the active disk transfer and save again.",
+			"AutoSequence",MB_OK|MB_ICONWARNING);
 	RegisterAutoSequenceWatch();
 	SendMessage(gVccWnd, WM_VCC_UPD_MENU, (WPARAM)0, (LPARAM)0);
 }
@@ -1501,6 +1560,7 @@ void LoadConfig()  // Called on SetIniPath
 	ClockEnabled=Setting().read(MS_FD502,"ClkEnable",1);
 	SetTurboDisk(Setting().read(MS_FD502, "TurboDisk", 1));
 	LoadAutoSequenceConfig();
+	InitializePlaylistMedia(false);
 
 	SendMessage(gVccWnd,WM_VCC_UPD_MENU,(WPARAM) 0,(LPARAM) 0);
 

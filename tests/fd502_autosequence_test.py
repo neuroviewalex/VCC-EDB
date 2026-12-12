@@ -83,6 +83,7 @@ with tempfile.TemporaryDirectory(prefix='vcc-edb-test-') as temp:
             write_port(0x7f, 0xff) # SCS/CTS slot 4
         poke(0xed, BASE+2)
         assert (peek(2), peek(5), peek(6)) == (3, 0xed, 1)
+        assert peek(1)==1, "empty FD3 must seed from playlist"
         request(1, 2, 1)
         assert sector() == bytes([0x31]) * 256
         request(2, 2, 2)
@@ -129,3 +130,31 @@ with tempfile.TemporaryDirectory(prefix='vcc-edb-test-') as temp:
         terminate()
     assert a.read_bytes() == bytes([0x31])*161280
     assert b.read_bytes() == bytes([0x73])*256 + bytes([0x42])*(161280-256)
+
+# Separate initialization case: stale saved index, missing first entry, path
+# alias and duplicate index selection. Do not depend on a manually seeded FD3.
+with tempfile.TemporaryDirectory(prefix='vcc-edb-init-') as temp:
+    root=pathlib.Path(temp)
+    disk=root/'disk.dsk'
+    disk.write_bytes(bytes([0x55])*161280)
+    sub=root/'sub'; sub.mkdir()
+    alias=str(sub)+r'\..\disk.dsk'
+    ini=root/'test.ini'
+    ini.write_text('[FD-502 AutoSequence]\nMemoryAddress=32512\nWrap=1\nPlaylistCount=3\nCurrentEntry=1\n'
+        f'Entry001={root/"missing.dsk"}\nEntry002={alias}\nEntry003={disk}\n',encoding='ascii')
+    if via_mpi:
+        with ini.open('a',encoding='ascii') as h:
+            h.write(f'\n[MPI]\nSWPOSITION=3\nSLOT4={fd502_path}\n')
+    init(0,str(ini).encode('mbcs'),None,C.byref(cb))
+    try:
+        if via_mpi: write_port(0x7f,0xff)
+        poke(0xed,BASE+2)
+        assert peek(1)==2, "initialization skips missing first entry"
+        assert sector()==bytes([0x55])*256
+        request(3,2,3)
+        assert sector()==bytes([0x55])*256
+        request(2,2,2)
+        print('PASS initial seed, missing entry fallback, path alias and legacy duplicate index receipt')
+    finally:
+        terminate()
+    assert disk.read_bytes()==bytes([0x55])*161280

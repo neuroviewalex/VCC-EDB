@@ -33,3 +33,7 @@ Physical audio output was explicitly SKIP because the hosted runner lacks a usab
 ## Attribution
 
 Brian Holman, VCC Plus 3.9.0 build 82 ([source](https://git.virtualcoco.org/VCCPlus/VCCPlusOSS)), provided the exact NTSC-derived clock specification, master-clock subdivision design and architectural reference for timing, stack isolation and device recovery. The Windows implementation adapts these principles rather than importing the Mac scheduler wholesale.
+
+## Corrective audit R1–R2 (candidate)
+
+INTRO PLAYLIST NOT READY reported; exact local cause not reproduced. Normalize paths and use file identity for aliases; retain existing duplicate index positions with requested-index readback, reject new duplicate imports. Seed an empty FD3 from saved preference or first accessible entry. Preserve unrelated media at startup; explicit playlist Save may seed replacement, failed seed preserves prior media. Manual FD3 changes cancel queued old requests. Fresh qualification required.
