@@ -35,5 +35,8 @@ struct SndCardList
 const int AUDIO_RATE = 44100;
 
 int GetSoundCardList (SndCardList *);
+#ifdef VCC_EDB_QUALIFICATION
+void GetEdbAudioQualification(unsigned long long&, unsigned long long&, unsigned long long&);
+#endif
 
 #endif

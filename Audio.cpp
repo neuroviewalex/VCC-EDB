@@ -67,6 +67,16 @@ static edbhost::AudioRing edbRing;
 static bool edbRingReady=false;
 static ULONGLONG edbLastPoll=0, edbLastProgress=0;
 static DWORD edbLastPlay=0;
+static ULONGLONG edbRetryAt=0;
+#ifdef VCC_EDB_QUALIFICATION
+static unsigned long long edbSubmittedBytes=0, edbDroppedBlocks=0, edbRecoveries=0;
+#endif
+static void InvalidateEdbAudio(ULONGLONG retryAt)
+{
+	edbRingReady=false;
+	edbRetryAt=retryAt;
+	if (lpdsbuffer1) lpdsbuffer1->Stop();
+}
 static bool EdbAudioProfile()
 {
 	return EmuState.OverclockFlag &&
@@ -77,6 +87,7 @@ static bool EdbAudioProfile()
 static bool PrimeEdbAudio(bool play)
 {
 	edbRingReady=false;
+	edbRetryAt=0;
 	if (!lpdsbuffer1 || !BlockSize || !SndBuffLenth) return false;
 	lpdsbuffer1->Stop();
 	void *first=nullptr,*second=nullptr;
@@ -101,43 +112,67 @@ static bool PrimeEdbAudio(bool play)
 }
 static void FlushEdbAudio(const unsigned char* bytes, unsigned length)
 {
-	if (!EmuState.Throttle) { edbRingReady=false; return; }
-	if (!edbRingReady && !PrimeEdbAudio(true)) return;
-	DWORD play=0,write=0;
 	const auto now=GetTickCount64();
+	if (!EmuState.Throttle)
+	{
+		if (edbRingReady) InvalidateEdbAudio(0);
+		return;
+	}
+	auto recover = [&]() {
+#ifdef VCC_EDB_QUALIFICATION
+		++edbRecoveries;
+		++edbDroppedBlocks;
+#endif
+		InvalidateEdbAudio(now+250);
+	};
+	if (!edbRingReady)
+	{
+		if (now<edbRetryAt) return;
+		if (!PrimeEdbAudio(true)) { recover(); return; }
+	}
+	DWORD play=0,write=0;
 	// A poll gap of a whole ring makes the modulo cursor ambiguous.
 	// A stopped consumer must also never replay indefinitely.
 	if (FAILED(lpdsbuffer1->GetCurrentPosition(&play,&write)) ||
 		now-edbLastPoll>=AUDIOBUFFERS*1000/TARGETFRAMERATE ||
 		!edbRing.advance(play))
 	{
-		PrimeEdbAudio(true);
+		recover();
 		return;
 	}
 	edbLastPoll=now;
 	if (play!=edbLastPlay) { edbLastProgress=now; edbLastPlay=play; }
 	if (now-edbLastProgress>=1000)
 	{
-		PrimeEdbAudio(true);
+		recover();
 		return;
 	}
 	const auto plan=edbRing.plan(play,write,length,BlockSize);
-	if (plan==edbhost::AudioRing::Result::underrun) { PrimeEdbAudio(true); return; }
-	if (plan==edbhost::AudioRing::Result::full) return; // never overwrite queued PCM
+	if (plan==edbhost::AudioRing::Result::underrun) { recover(); return; }
+	if (plan==edbhost::AudioRing::Result::full)
+	{
+#ifdef VCC_EDB_QUALIFICATION
+		++edbDroppedBlocks;
+#endif
+		return; // never overwrite queued PCM
+	}
 	void *first=nullptr,*second=nullptr;
 	DWORD firstBytes=0,secondBytes=0;
 	if (FAILED(lpdsbuffer1->Lock(edbRing.offset(),length,&first,&firstBytes,
-		&second,&secondBytes,0))) { edbRingReady=false; return; }
+		&second,&secondBytes,0))) { recover(); return; }
 	if (firstBytes+secondBytes!=length)
 	{
 		lpdsbuffer1->Unlock(first,firstBytes,second,secondBytes);
-		edbRingReady=false; return;
+		recover(); return;
 	}
 	if (first) memcpy(first,bytes,firstBytes);
 	if (second) memcpy(second,bytes+firstBytes,secondBytes);
 	if (FAILED(lpdsbuffer1->Unlock(first,firstBytes,second,secondBytes)))
-		{ edbRingReady=false; return; }
+		{ recover(); return; }
 	edbRing.commit(length);
+#ifdef VCC_EDB_QUALIFICATION
+	edbSubmittedBytes+=length;
+#endif
 	BuffOffset=edbRing.offset();
 }
 BOOL CALLBACK DSEnumCallback(LPGUID,LPCSTR,LPCSTR,LPVOID);
@@ -180,13 +215,14 @@ int SoundInit (HWND main_window_handle,const _GUID * Guid,unsigned int Rate)
 	SndBuffLenth = (BlockSize*AUDIOBUFFERS);
 	if (Rate)
 	{
+		auto fail = []() { SoundDeInit(); SetAudioRate(AUDIO_RATE); return 1; };
 		hr=DirectSoundCreate(Guid, &lpds, nullptr);	// create a directsound object
 		if (hr!=DS_OK)
-			return 1;
+			return fail();
 
 		hr=lpds->SetCooperativeLevel(main_window_handle,DSSCL_NORMAL);	// set cooperation level normal DSSCL_EXCLUSIVE
 		if (hr!=DS_OK)
-			return 1;
+			return fail();
 		// set up the format data structure
 		memset(&pcmwf, 0, sizeof(WAVEFORMATEX));
 		pcmwf.wFormatTag	  = WAVE_FORMAT_PCM;
@@ -206,12 +242,12 @@ int SoundInit (HWND main_window_handle,const _GUID * Guid,unsigned int Rate)
 
 		hr=lpds->CreateSoundBuffer(&dsbd,&lpdsbuffer1,nullptr);
 		if (hr!=DS_OK)
-			return 1;
+			return fail();
 
 		// Clear out sound buffers
 		hr= lpdsbuffer1->Lock(0,SndBuffLenth,&SndPointer1,&SndLenth1,&SndPointer2,&SndLenth2,DSBLOCK_ENTIREBUFFER );
 		if (hr!=DS_OK)
-			return 1;
+			return fail();
 
 #if USE_DEBUG_AUDIOTAPE
 		AudioBaseAddress = SndPointer1;
@@ -221,20 +257,16 @@ int SoundInit (HWND main_window_handle,const _GUID * Guid,unsigned int Rate)
 		if (SndPointer2) memset(SndPointer2,0,SndLenth2);
 		hr=lpdsbuffer1->Unlock(SndPointer1,SndLenth1,SndPointer2,SndLenth2); 
 		if (hr!=DS_OK)
-			return 1;
+			return fail();
 
 		
 		lpdsbuffer1->SetCurrentPosition(0);
 		hr=lpdsbuffer1->Play(0,0,DSBPLAY_LOOPING );	// play the sound in looping mode
 		if (hr!=DS_OK)
-			return 1;
+			return fail();
 		InitPassed=1;
 		AudioPause=0;
-		if (EdbAudioProfile() && !PrimeEdbAudio(true))
-		{
-			SoundDeInit();
-			return 1;
-		}
+		if (EdbAudioProfile() && !PrimeEdbAudio(true)) return fail();
 	}
 	SetAudioRate(AUDIO_RATE);
 	return 0;
@@ -411,7 +443,10 @@ void ResetAudio ()
 	AuxBufferPointer=0;
 	if (InitPassed)
 	{
-		if (EdbAudioProfile()) PrimeEdbAudio(!AudioPause);
+		if (EdbAudioProfile())
+		{
+			if (!PrimeEdbAudio(!AudioPause)) InvalidateEdbAudio(GetTickCount64()+250);
+		}
 		else lpdsbuffer1->SetCurrentPosition(0);
 	}
 	return;
@@ -425,10 +460,20 @@ unsigned char PauseAudio(unsigned char Pause)
 		if (AudioPause==1)
 			hr=lpdsbuffer1->Stop();
 		else if (EdbAudioProfile())
-			PrimeEdbAudio(true);
+		{
+			if (!PrimeEdbAudio(true)) InvalidateEdbAudio(GetTickCount64()+250);
+		}
 		else
 			hr=lpdsbuffer1->Play(0,0,DSBPLAY_LOOPING);
 	}
 	return AudioPause;
 }
 
+
+#ifdef VCC_EDB_QUALIFICATION
+void GetEdbAudioQualification(unsigned long long& submitted, unsigned long long& dropped,
+	unsigned long long& recoveries)
+{
+	submitted=edbSubmittedBytes; dropped=edbDroppedBlocks; recoveries=edbRecoveries;
+}
+#endif

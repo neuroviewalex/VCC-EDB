@@ -345,12 +345,62 @@ static int RunEdbQualification(const char* report)
 		SoftReset();
 		check(CPUGetState().PC==MemRead16(0xfffe),"soft reset fetches restored ROM reset vector");
 		check(GetMem(700*8192+0x1000)==physicalBefore,"soft reset preserves expanded physical RAM");
-		unsigned char mountedAfter=0;
-		PakCpuMemoryRead(0x7f01,&mountedAfter);
-		check(mountedAfter==mountedBefore,"soft reset preserves mounted playlist media");
 		check(!CPUGetState().IsNative6309,"reset clears native CPU mode");
 		check(!PakCpuMemoryRead(0x7f05,&signature),"reset clears extended AutoSequence activation");
+		PakCpuMemoryWrite(0xed,0x7f02);
+		unsigned char mountedAfter=0;
+		check(PakCpuMemoryRead(0x7f01,&mountedAfter) && mountedAfter==mountedBefore &&
+			mountedBefore!=0,"soft reset preserves mounted playlist media");
+		PakCpuMemoryWrite(0,0x7f02);
+		// Verify the actual sector after reset, not just a cached playlist index.
+		PakWritePort(0x7f,0xff);
+		PakWritePort(0x40,0x48); PakWritePort(0x49,0);
+		PakWritePort(0x4a,1); PakWritePort(0x48,0x80);
+		bool sameSector=true;
+		const unsigned expected=mountedBefore==1?0x31:mountedBefore==2?0x42:mountedBefore;
+		for(unsigned i=0;i<256;++i)
+			sameSector=sameSector && PakReadPort(0x4b)==expected;
+		PakTimer(); PakWritePort(0x40,0);
+		check(sameSector,"soft reset preserves actual mounted sector bytes");
 	}
+	// Test the real DirectSound backend when a playback endpoint exists.
+	// A headless runner without one is explicitly SKIP, never PASS.
+	HWND audioWindow=CreateWindowExA(0,"STATIC","EDB qualification",
+		WS_POPUP,0,0,32,32,nullptr,nullptr,GetModuleHandle(nullptr),nullptr);
+	if (!audioWindow || SoundInit(audioWindow,nullptr,3)!=0)
+	{
+		fprintf(out,"SKIP DirectSound device unavailable; physical audio remains unqualified\n");
+	}
+	else
+	{
+		EmuState.Throttle=1;
+		unsigned long long before=0,drops=0,recoveries=0;
+		GetEdbAudioQualification(before,drops,recoveries);
+		unsigned int samples[AUDIO_RATE/60]{};
+		for (unsigned i=0;i<120;++i)
+		{
+			StartRender();
+			FlushAudioBuffer(samples,sizeof(samples));
+			EndRender(1); FrameWait();
+		}
+		unsigned long long after=0,afterDrops=0,afterRecoveries=0;
+		GetEdbAudioQualification(after,afterDrops,afterRecoveries);
+		fprintf(out,"MEASURE DirectSound submitted=%llu dropped=%llu recovery=%llu\n",
+			after-before,afterDrops-drops,afterRecoveries-recoveries);
+		check(after>before,"DirectSound accepts native PCM buffers");
+		PauseAudio(true); ResetAudio(); PauseAudio(false);
+		EmuState.Throttle=0; FlushAudioBuffer(samples,sizeof(samples));
+		EmuState.Throttle=1; FlushAudioBuffer(samples,sizeof(samples));
+		GetEdbAudioQualification(before,drops,recoveries);
+		for(unsigned i=0;i<30;++i)
+		{
+			StartRender(); FlushAudioBuffer(samples,sizeof(samples)); EndRender(1); FrameWait();
+		}
+		GetEdbAudioQualification(after,afterDrops,afterRecoveries);
+		check(after>before,"DirectSound accepts PCM after reset/pause/unthrottled transition");
+	}
+	SoundDeInit();
+	if(audioWindow) DestroyWindow(audioWindow);
 	fclose(out);
 	timeEndPeriod(1);
 	return ok ? 0 : 1;
