@@ -1,6 +1,6 @@
 # FD-502 Drive 3 AutoSequence — user help
 
-**Applies to VCC-EDB v2.1.9.36**, the current authoritative release. Both native x86 and x64 packages support the same playlist interface.
+**Applies to the current VCC-EDB 2.1.9.39 source and its compatible predecessor.** Both native x86 and x64 packages support the same playlist interface.
 
 ## Add software from an entire directory
 
@@ -20,7 +20,7 @@ Use **Add File...** to add an individual DSK, just as in earlier releases. The i
 | Subdirectories | Optional; unchecked by default |
 | Directory links | Recursive traversal avoids directory junctions and symlinks |
 | Ordering | New batch sorted case-insensitively by full path; existing order retained |
-| Duplicates | Normalized absolute paths compared case-insensitively; same filename in another directory is a distinct path |
+| Duplicates | Normalized absolute paths and file identity, including aliases to the same image; separate image files are distinct. |
 | Capacity | 255 total entries; only the available number of entries is appended |
 | Unsupported paths | Paths too long for the existing MAX_PATH buffers or not representable in the existing narrow path encoding are excluded |
 | Scan failure | An enumeration error cancels the batch before insertion; previously edited entries remain |
@@ -43,7 +43,7 @@ StarBridge/
 
 With **Include subdirs** unchecked, only the two root-level disks are added. With it checked, all five are discovered. If the two root files are already on the playlist, importing again with recursion enabled adds only the three new animation files. Existing entries stay in their current order.
 
-The summary shows the total DSK files found, number added, duplicates skipped, files excluded by the 255-entry limit, and unsupported or too-long paths. No image is mounted merely because it was discovered. Imported filenames are not inspected for valid disk geometry or unique volume labels; normal mounting and EDB volume selection still apply.
+The summary shows the total DSK files found, number added, duplicates skipped, files excluded by the 255-entry limit, and unsupported or too-long paths. No image is mounted merely because it was discovered. Imported paths are not a guarantee of valid disk geometry or unique volume labels; validation occurs when media is mounted. Normal EDB volume selection still applies.
 
 ## Programmatic selection and existing controls
 
@@ -70,8 +70,8 @@ The default AutoSequence base address is `&H7F00` and remains configurable in th
 
 ## Downloads and verification
 
-- [Official v2.1.9.36 release](https://github.com/neuroviewalex/VCC-EDB/releases/tag/v2.1.9.36)
+- [Official releases](https://github.com/neuroviewalex/VCC-EDB/releases)
 - [Baseline history and SHA-256 checksums](../BASELINE_HISTORY.md)
 - [README](../README.md)
 
-Both architecture builds and isolated native importer tests passed. The project owner approved the release as the baseline; independent interactive dialog testing was not recorded as part of the automated checks.
+The native import and FD502/MPI regression tests are part of the dual-architecture release gate. A saved playlist can contain missing slots; their indices are preserved and an unavailable selection is reported without replacing valid mounted media. Startup can seed an empty drive 3 from accessible entries. Use the release build evidence for the scope of verification.

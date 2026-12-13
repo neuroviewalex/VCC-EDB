@@ -117,7 +117,7 @@ jobs:
         continue-on-error: true
         with:
           repository: neuroviewalex/Enhanced-DOS-BASIC-for-CoCo3
-          ref: b3148f290f3ac1414d69bcb97a940f79b5012c95
+          ref: 2c1f81994792d12e20c1709667cc35fd64f42503
           path: pinned-edb-disks
           persist-credentials: false
           sparse-checkout-cone-mode: false
@@ -127,13 +127,32 @@ jobs:
             /EDB_v15_512k_bench.dsk
       - name: Verify EXE version and package EDB companions
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $root = '__bin/${{ matrix.output }}/Release'
           $v = (Get-Item "$root/vcc.exe").VersionInfo
           if ($v.FileVersion -ne $env:VCC_VERSION -or $v.ProductVersion -ne $env:VCC_VERSION) { throw "Wrong EXE version: $($v.FileVersion) / $($v.ProductVersion)" }
           $env:EDB_COMPANION_ARCHIVE = "$env:RUNNER_TEMP/pinned-edb-companions/VCC-EDB-2.1.9.36-Release-x64.zip"
+          if (-not (Test-Path -LiteralPath $env:EDB_COMPANION_ARCHIVE)) {
+            $fallback = Join-Path $env:RUNNER_TEMP 'pinned-release-companions.zip'
+            gh release download v2.1.9.36 --repo $env:GITHUB_REPOSITORY --pattern 'VCC-EDB-2.1.9.36-Release-x32.zip' --output $fallback
+            if ($LASTEXITCODE -ne 0) { throw 'Unable to retrieve pinned companion archive' }
+            if ((Get-FileHash $fallback -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'd79f11cad988a7213f66c83bee3262daff333874542a5b506bb214806037ff42') { throw 'Pinned companion archive hash mismatch' }
+            $env:EDB_COMPANION_ARCHIVE = $fallback
+          }
           ./scripts/PackageEdBCompanions.ps1 -Platform '${{ matrix.output }}'
-          $zip = "VCC-EDB-$env:VCC_VERSION-Release-${{ matrix.suffix }}.zip"
+          $disks = @{
+            'boot'='3802ba78fa57a9939bb75f5d1d87f6c84a02ed86dd69e4b2a5e9327e63a6f2a6'
+            'tools'='28f1fdc5ac24bd7227666545381facce2e50a0f8aded441d48ba90f1a4c75f60'
+            'bench'='8998a5f1a5d6560fe52de27a998052eb3fd373c8fd42f36aa448a663812caa13'
+          }
+          foreach ($name in $disks.Keys) {
+            $disk = "pinned-edb-disks/EDB_v15_512k_$name.dsk"
+            if ((Get-FileHash -LiteralPath $disk -Algorithm SHA256).Hash.ToLowerInvariant() -ne $disks[$name]) { throw "EDB $name disk hash mismatch" }
+            Copy-Item -LiteralPath $disk -Destination "$root/edb_v15_512k_$name.dsk" -Force
+          }
+          $zip = "vcc-edb-$env:VCC_VERSION-release-${{ matrix.suffix }}.zip"
           Compress-Archive -Path "$root/*" -DestinationPath $zip -Force
           Get-FileHash -LiteralPath $zip -Algorithm SHA256
       - name: Native emulator guest and released EDB boot qualification
@@ -157,7 +176,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: VCC-EDB-${{ env.VCC_VERSION }}-Release-${{ matrix.suffix }}
-          path: VCC-EDB-${{ env.VCC_VERSION }}-Release-${{ matrix.suffix }}.zip
+          path: vcc-edb-${{ env.VCC_VERSION }}-release-${{ matrix.suffix }}.zip
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@v4
@@ -167,3 +186,40 @@ jobs:
           path: '*.binlog'
           if-no-files-found: warn
           retention-days: 14
+  publish-39:
+    name: Publish verified 2.1.9.39 release
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Prepare VCC-EDB 2.1.9.39 from approved coordinated baseline'
+    needs: [clock-test, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: VCC-EDB-2.1.9.39-Release-x*
+          path: release-assets
+          merge-multiple: true
+      - name: Verify and publish without replacing existing releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(tr -d '\r\n' < VERSION.txt)" = '2.1.9.39'
+          cd release-assets
+          for arch in x32 x64; do
+            test -s "vcc-edb-2.1.9.39-release-$arch.zip"
+            unzip -tq "vcc-edb-2.1.9.39-release-$arch.zip"
+          done
+          sha256sum vcc-edb-2.1.9.39-release-x32.zip vcc-edb-2.1.9.39-release-x64.zip > sha256sums.txt
+          if gh release view v2.1.9.39 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'Release already exists; refusing to overwrite it' >&2
+            exit 1
+          fi
+          if git ls-remote --tags origin refs/tags/v2.1.9.39 | grep -q .; then
+            echo 'Tag already exists; refusing to overwrite it' >&2
+            exit 1
+          fi
+          gh release create v2.1.9.39 vcc-edb-2.1.9.39-release-x32.zip vcc-edb-2.1.9.39-release-x64.zip sha256sums.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title 'VCC-EDB 2.1.9.39' --notes 'Coordinated accelerated EDB timing, AutoSequence and disk-controller integration. Includes the exact approved EDB v15 BOOT, TOOLS and BENCH images, matching custom ROMs and keymap. Both architecture builds and automated release qualification passed. Star Bridge is separate; exhaustive interactive gameplay and physical audio qualification are not asserted.'

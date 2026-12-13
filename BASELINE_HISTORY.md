@@ -1,5 +1,9 @@
 # VCC-EDB baseline history
 
+## 2026-12-12 — approved coordinated development source; release 2.1.9.39
+
+The owner approved the coordinated x64 Star Bridge/EDB development package after gameplay testing. Its VCC-EDB source is `aa3010d8b8cf127ad8c050fa47eef27c19aedeca`. Version 2.1.9.39 is designated for the new release build; the rebuilt x32/x64 packages and their checksums are published only after the release workflow passes. The previous release tags and approved binary archives remain intact. The source approval is distinct from fresh binary/runtime qualification. Matching EDB v15 core disk contents are unchanged.
+
 ## 2026-12-03 — v2.1.9.36, authoritative baseline
 
 The project owner explicitly approved v2.1.9.36 as the new authoritative baseline on December 3, 2026 (America/Toronto). It supersedes v2.1.9.35; retain all previous releases and recovery branches. Both native Windows architectures are part of the same baseline.
