@@ -1,8 +1,21 @@
 # VCC-EDB baseline history
 
-## 2026-12-12 — approved coordinated development source; release 2.1.9.39
+## 2026-12-12 — published v2.1.9.39
 
-The owner approved the coordinated x64 Star Bridge/EDB development package after gameplay testing. Its VCC-EDB source is `aa3010d8b8cf127ad8c050fa47eef27c19aedeca`. Version 2.1.9.39 is designated for the new release build; the rebuilt x32/x64 packages and their checksums are published only after the release workflow passes. The previous release tags and approved binary archives remain intact. The source approval is distinct from fresh binary/runtime qualification. Matching EDB v15 core disk contents are unchanged.
+The owner approved the coordinated x64 development package after gameplay testing; its source is `aa3010d8b8cf127ad8c050fa47eef27c19aedeca`. The corresponding v2.1.9.39 release was built and published after automated dual-architecture qualification. The original approved development package, previous releases and source histories remain intact. Rebuilt release binaries are distinct from the owner-tested development binaries; full interactive Star Bridge and physical audio qualification of the rebuilt release remain outstanding.
+
+- Release: [VCC-EDB 2.1.9.39](https://github.com/neuroviewalex/VCC-EDB/releases/tag/v2.1.9.39)
+- Immutable release source commit: `90b232f0205f140ffab4f3b5a6a192584089e05c`
+- [successful dual-architecture qualification](https://github.com/neuroviewalex/VCC-EDB/actions/runs/49056627548)
+- Companion EDB: [v15-20261212](https://github.com/neuroviewalex/Enhanced-DOS-BASIC-for-CoCo3/releases/tag/v15-20261212)
+
+| Release asset | Bytes | SHA-256 |
+| --- | ---: | --- |
+| vcc-edb-2.1.9.39-release-x32.zip | 12218010 | `1f420db436fba5c56ae41f2e3f089520cd8d5b4f4f7de25a5d866729dfaa2829` |
+| vcc-edb-2.1.9.39-release-x64.zip | 12292193 | `6ddf34969ec5879841ff7c2c9466104e16f2fc29388d78503a62df77441b9dd8` |
+| sha256sums.txt | 198 | `d4dd860aada6364ed06a187a05689d56ee9ac828610d36721e8c6c7963dc7fa9` |
+
+The previous baseline entries below are historical records.
 
 ## 2026-12-03 — v2.1.9.36, authoritative baseline
 

@@ -1,9 +1,9 @@
 # VCC-EDB 2.1.9.39
 
-**Current source:** VCC-EDB 2.1.9.39, based on the emulator integration approved with the December 12, 2026 coordinated development package. Download published Windows x32 or x64 packages from the [official releases](https://github.com/neuroviewalex/VCC-EDB/releases). Keep the executable, matching-architecture DLLs, custom ROMs, keymap and EDB v15 disks together. Release publication requires the dual-architecture build and automated qualification to pass.
+**Current release — December 12, 2026:** [VCC-EDB 2.1.9.39](https://github.com/neuroviewalex/VCC-EDB/releases/tag/v2.1.9.39). Both native Windows x32 and x64 packages passed the [successful dual-architecture qualification](https://github.com/neuroviewalex/VCC-EDB/actions/runs/49056627548). Keep the executable, matching-architecture DLLs, custom ROMs, keymap and EDB v15 disks together.
 
-- [Downloads](https://github.com/neuroviewalex/VCC-EDB/releases)
-- [Enhanced DOS BASIC v15 disks and documentation](https://github.com/neuroviewalex/Enhanced-DOS-BASIC-for-CoCo3)
+- [Download x64](https://github.com/neuroviewalex/VCC-EDB/releases/download/v2.1.9.39/vcc-edb-2.1.9.39-release-x64.zip) · [Download x32](https://github.com/neuroviewalex/VCC-EDB/releases/download/v2.1.9.39/vcc-edb-2.1.9.39-release-x32.zip) · [SHA-256](https://github.com/neuroviewalex/VCC-EDB/releases/download/v2.1.9.39/sha256sums.txt)
+- [Enhanced DOS BASIC v15 disks and documentation](https://github.com/neuroviewalex/Enhanced-DOS-BASIC-for-CoCo3/releases/tag/v15-20261212)
 - [EDB accelerated timing and device architecture](docs/edb-timing-candidate.md)
 - [AutoSequence playlist help — adding files and directories](docs/AutoSequence-Playlist.md)
 - [Authoritative baseline history and release SHA-256 hashes](BASELINE_HISTORY.md)
@@ -199,7 +199,7 @@ VCC emulates a stock 128k CoCo 3 and additional products, including:
 - **SDC Simulator**: Simulates a COCO SDC floppy emulator.
 
 ## Obtaining VCC
-For the EDB distribution, use the [official VCC-EDB releases](https://github.com/neuroviewalex/VCC-EDB/releases). The current approved development source is the basis of v2.1.9.39; use the release list for available builds. The following link is for the upstream VCC project, not VCC-EDB.
+For the EDB distribution, use the [official VCC-EDB releases](https://github.com/neuroviewalex/VCC-EDB/releases). The current published release is v2.1.9.39. The following link is for the upstream VCC project, not VCC-EDB.
 
 Sources and binaries for VCC versions since v2.0.1 can be found at [VCC Releases](https://github.com/VCCE/VCC/releases). It is recommended to use the "latest" release.
 

@@ -1,6 +1,6 @@
 # VCC-EDB documentation pointer
 
-For the current VCC-EDB playlist interface, directory importing and disk selection, see [AutoSequence playlist help](AutoSequence-Playlist.md). See [baseline history](../BASELINE_HISTORY.md) for the current release and checksums. The remaining notes below are historical upstream VCC development notes, not current EDB installation instructions.
+For the current [VCC-EDB 2.1.9.39](https://github.com/neuroviewalex/VCC-EDB/releases/tag/v2.1.9.39) playlist interface, directory importing and disk selection, see [AutoSequence playlist help](AutoSequence-Playlist.md). See [baseline history](../BASELINE_HISTORY.md) for the current release and checksums. The remaining notes below are historical upstream VCC development notes, not current EDB installation instructions.
 
 # Installing
 

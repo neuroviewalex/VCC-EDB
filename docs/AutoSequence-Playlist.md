@@ -1,6 +1,6 @@
 # FD-502 Drive 3 AutoSequence — user help
 
-**Applies to the current VCC-EDB 2.1.9.39 source and its compatible predecessor.** Both native x86 and x64 packages support the same playlist interface.
+**Applies to the published VCC-EDB 2.1.9.39 release (December 12, 2026).** Both native x86 and x64 packages support the same playlist interface.
 
 ## Add software from an entire directory
 
@@ -74,4 +74,4 @@ The default AutoSequence base address is `&H7F00` and remains configurable in th
 - [Baseline history and SHA-256 checksums](../BASELINE_HISTORY.md)
 - [README](../README.md)
 
-The native import and FD502/MPI regression tests are part of the dual-architecture release gate. A saved playlist can contain missing slots; their indices are preserved and an unavailable selection is reported without replacing valid mounted media. Startup can seed an empty drive 3 from accessible entries. Use the release build evidence for the scope of verification.
+The native import and FD502/MPI regression tests are part of the dual-architecture release gate. A saved playlist can contain missing slots; their indices are preserved and an unavailable selection is reported without replacing valid mounted media. Startup can seed an empty drive 3 from accessible entries. The [successful dual-architecture qualification](https://github.com/neuroviewalex/VCC-EDB/actions/runs/49056627548) passed native directory import, FD502/MPI, named-volume selection and repeated CD 0 cache restoration on both Windows architectures. Use the logs for the scope of verification.

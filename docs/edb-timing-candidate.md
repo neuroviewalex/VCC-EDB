@@ -1,6 +1,6 @@
 # VCC-EDB — accelerated timing and device architecture
 
-The current source is VCC-EDB 2.1.9.39, derived from the owner-approved coordinated development integration at `aa3010d8b8cf127ad8c050fa47eef27c19aedeca`. The published release is gated by fresh x32 and x64 automated build and guest qualification.
+The current source is VCC-EDB 2.1.9.39, derived from the owner-approved coordinated development integration at `aa3010d8b8cf127ad8c050fa47eef27c19aedeca`. The December 12 release passed fresh x32 and x64 automated build and guest qualification and is [published](https://github.com/neuroviewalex/VCC-EDB/releases/tag/v2.1.9.39).
 
 ## Timing and execution
 
@@ -14,7 +14,7 @@ FD502 tracks mounted image identity, validates geometry and sector bounds, rejec
 
 ## Coordinated EDB environment
 
-The portable build includes the matching custom ROMs, keymap and exact December 10, 2026 EDB v15 BOOT, TOOLS and BENCH disks. Star Bridge is a separate application, targeting 8 MiB and HD6309 at 125.28 MHz. The user approved the coordinated x64 development package following gameplay testing on December 12. Fresh CI checks clock arithmetic, native x86/x64 binaries, directory import, FD502/MPI, guest CPU/timer/MMU and EDB boot against pinned disk fixtures. This does not imply exhaustive interactive Windows, physical audio, raster parity, native interrupt or Star Bridge restart endurance qualification.
+The portable build includes the matching custom ROMs, keymap and exact [December 12, 2026 EDB v15](https://github.com/neuroviewalex/Enhanced-DOS-BASIC-for-CoCo3/releases/tag/v15-20261212) BOOT, TOOLS and BENCH disks. Star Bridge is a separate application, targeting 8 MiB and HD6309 at 125.28 MHz. The user approved the coordinated x64 development package following gameplay testing on December 12. The [successful dual-architecture qualification](https://github.com/neuroviewalex/VCC-EDB/actions/runs/49056627548) passed clock arithmetic, native x86/x64 binaries, directory import, FD502/MPI, guest CPU/timer/MMU and EDB boot against pinned disk fixtures. Both architectures passed exact 44.1 kHz output-sample deadlines, 735 samples per 60 Hz field, ten-second FIRQ and PCM cadence checks and host pacing. DirectSound physical audio was explicitly skipped because the device was unavailable. This does not imply exhaustive interactive Windows, physical audio, raster parity, native interrupt or Star Bridge restart endurance qualification.
 
 ## Attribution
 
