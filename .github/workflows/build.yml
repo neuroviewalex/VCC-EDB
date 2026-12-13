@@ -112,19 +112,24 @@ jobs:
           run-id: 48920542279
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/pinned-edb-companions
-      - name: Retrieve exact released EDB disk tree
-        uses: actions/checkout@v4
-        continue-on-error: true
-        with:
-          repository: neuroviewalex/Enhanced-DOS-BASIC-for-CoCo3
-          ref: 2c1f81994792d12e20c1709667cc35fd64f42503
-          path: pinned-edb-disks
-          persist-credentials: false
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /EDB_v15_512k_boot.dsk
-            /EDB_v15_512k_tools.dsk
-            /EDB_v15_512k_bench.dsk
+      - name: Retrieve exact released EDB disk images
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path pinned-edb-disks | Out-Null
+          $source = 'https://raw.githubusercontent.com/neuroviewalex/Enhanced-DOS-BASIC-for-CoCo3/d2c8dd2091f3e1ef5830a9c825d3c36ac77b2bcf'
+          $disks = @{
+            'boot'='3802ba78fa57a9939bb75f5d1d87f6c84a02ed86dd69e4b2a5e9327e63a6f2a6'
+            'tools'='28f1fdc5ac24bd7227666545381facce2e50a0f8aded441d48ba90f1a4c75f60'
+            'bench'='8998a5f1a5d6560fe52de27a998052eb3fd373c8fd42f36aa448a663812caa13'
+          }
+          foreach ($name in $disks.Keys) {
+            $filename = "EDB_v15_512k_$name.dsk"
+            $target = Join-Path 'pinned-edb-disks' $filename
+            Invoke-WebRequest -Uri "$source/$filename" -OutFile $target -MaximumRetryCount 2 -RetryIntervalSec 2
+            if ((Get-Item -LiteralPath $target).Length -ne 184320) { throw "EDB $name size mismatch" }
+            if ((Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash.ToLowerInvariant() -ne $disks[$name]) { throw "EDB $name disk hash mismatch" }
+          }
       - name: Verify EXE version and package EDB companions
         shell: pwsh
         env:
@@ -188,7 +193,7 @@ jobs:
           retention-days: 14
   publish-39:
     name: Publish verified 2.1.9.39 release
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Prepare VCC-EDB 2.1.9.39 from approved coordinated baseline'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Prepare VCC-EDB 2.1.9.39 with pinned disk downloads'
     needs: [clock-test, build]
     runs-on: ubuntu-latest
     permissions:
